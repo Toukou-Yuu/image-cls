@@ -1,0 +1,47 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Test and tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Build outputs
+build/
+dist/
+
+# Local project state
+.tmp/
+.cache/
+/data/
+/models/
+/output/
+/user-data/*
+!/user-data/README.md
+/dev-data/library/*
+!/dev-data/library/README.md
+*.log
+*.sqlite
+*.sqlite3
+*.db
+
+# Model weights
+*.gguf
+*.safetensors
+*.onnx
+*.pt
+*.pth
+
+# Operating system
+Thumbs.db
+.DS_Store
+
+# Qt/QML tooling
+*.qmlc
+*.jsc
+.qmlls.ini

@@ -1,0 +1,91 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "image-index"
+version = "0.1.0"
+description = "A read-only local image projection and classification desktop app."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = { text = "Proprietary" }
+dependencies = [
+  "alembic>=1.14,<2",
+  "httpx>=0.28,<1",
+  "nvidia-ml-py>=12,<14",
+  "psutil>=6,<8",
+  "pydantic>=2.10,<3",
+  "pyside6>=6.8,<7",
+  "ruamel-yaml>=0.18,<0.19",
+  "sqlalchemy>=2.0,<3",
+]
+
+[project.optional-dependencies]
+ai = []
+
+[project.scripts]
+image-index = "image_index.bootstrap:main"
+
+[dependency-groups]
+dev = [
+  "import-linter>=2.1,<3",
+  "pyright>=1.1.390",
+  "pytest>=8.3,<10",
+  "pytest-qt>=4.4,<5",
+  "ruff>=0.9",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/image_index"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+allowed-confusables = ["，", "；"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.pyright]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+include = ["src"]
+exclude = ["src/image_index/infrastructure/database/migrations"]
+reportMissingTypeStubs = false
+reportUnknownMemberType = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+  "ui: Qt/QML user interface tests",
+  "integration: integration tests using temporary resources",
+]
+
+[tool.importlinter]
+root_package = "image_index"
+
+[[tool.importlinter.contracts]]
+name = "Domain is independent"
+type = "forbidden"
+source_modules = ["image_index.domain"]
+forbidden_modules = [
+  "image_index.application",
+  "image_index.infrastructure",
+  "image_index.worker",
+  "image_index.ui",
+]
+
+[[tool.importlinter.contracts]]
+name = "Application does not depend on adapters"
+type = "forbidden"
+source_modules = ["image_index.application"]
+forbidden_modules = [
+  "image_index.infrastructure",
+  "image_index.worker",
+  "image_index.ui",
+]

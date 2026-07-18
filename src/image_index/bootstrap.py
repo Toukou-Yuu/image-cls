@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import logging
+import multiprocessing
+import os
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QCoreApplication, QUrl
+from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine
+
+from image_index.application.services import JobService
+from image_index.infrastructure.config import ConfigFileRepository, ConfigLoadError
+from image_index.infrastructure.database import (
+    DatabaseStartupError,
+    SqlAlchemyJobRepository,
+    initialize_database,
+)
+from image_index.infrastructure.logging_setup import configure_logging
+from image_index.infrastructure.metrics import LocalSystemMetrics
+from image_index.ui.mock_image_provider import MockImageProvider
+from image_index.ui.viewmodel import AppViewModel
+from image_index.worker.gateway import SpawnWorkerGateway
+
+
+def project_root() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[2]
+
+
+def resolve_project_path(root: Path, configured_path: str) -> Path:
+    path = Path(configured_path)
+    return path if path.is_absolute() else (root / path).resolve()
+
+
+def _load_fonts(root: Path) -> None:
+    font_dir = root / "src/image_index/ui/assets/fonts"
+    if not font_dir.exists():
+        return
+    for font_path in font_dir.glob("*.ttf"):
+        QFontDatabase.addApplicationFont(str(font_path))
+
+
+def main() -> int:
+    multiprocessing.freeze_support()
+    os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
+    root = project_root()
+    config_repository = ConfigFileRepository(
+        root / "config/default.yaml",
+        root / "user-data/config.yaml",
+    )
+    try:
+        config_repository.ensure_exists()
+        config = config_repository.reload()
+    except ConfigLoadError as error:
+        for issue in error.issues:
+            print(f"CONFIG ERROR {issue.field}: {issue.message}", file=sys.stderr)
+        return 2
+
+    configure_logging(
+        resolve_project_path(root, config.paths.log_dir),
+        level=config.logging.level,
+        max_bytes=config.logging.max_bytes,
+        backup_count=config.logging.backup_count,
+    )
+    logger = logging.getLogger(__name__)
+
+    try:
+        database = initialize_database(root, resolve_project_path(root, config.paths.database))
+    except DatabaseStartupError as error:
+        logger.exception("Database startup failed")
+        print(str(error), file=sys.stderr)
+        return 3
+
+    job_repository = SqlAlchemyJobRepository(database.session_factory)
+    recovered = job_repository.recover_incomplete()
+    if recovered:
+        logger.warning("Recovered interrupted jobs", extra={"stage": "startup"})
+
+    worker = SpawnWorkerGateway(capacity=config.queue.capacity)
+    worker.start()
+    job_service = JobService(
+        job_repository,
+        worker,
+        max_attempts=config.queue.max_attempts,
+        retry_delays=tuple(config.queue.retry_delays_seconds),
+    )
+    metrics = LocalSystemMetrics()
+
+    app = QGuiApplication(sys.argv)
+    QCoreApplication.setOrganizationName("IMAGE INDEX")
+    QCoreApplication.setApplicationName("IMAGE//INDEX")
+    _load_fonts(root)
+    engine = QQmlApplicationEngine()
+    engine.addImageProvider("mock", MockImageProvider())
+    view_model = AppViewModel(
+        config_repository=config_repository,
+        job_repository=job_repository,
+        job_service=job_service,
+        worker=worker,
+        metrics=metrics,
+        config_path=root / "user-data/config.yaml",
+    )
+    engine.rootContext().setContextProperty("appViewModel", view_model)
+    qml_path = root / "src/image_index/ui/qml/Main.qml"
+    engine.load(QUrl.fromLocalFile(str(qml_path)))
+    if not engine.rootObjects():
+        view_model.shutdown()
+        metrics.close()
+        database.engine.dispose()
+        return 4
+    app.aboutToQuit.connect(view_model.shutdown)
+    exit_code = app.exec()
+    metrics.close()
+    database.engine.dispose()
+    return exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

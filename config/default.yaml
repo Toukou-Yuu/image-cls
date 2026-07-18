@@ -1,0 +1,80 @@
+schema_version: 1
+
+app:
+  locale: zh_CN
+  demo_mode: true
+  demo_seed: 20260718
+
+paths:
+  data_dir: ./user-data
+  database: ./user-data/image-index.sqlite3
+  cache_dir: ./user-data/cache
+  log_dir: ./user-data/logs
+  watched_roots: []
+
+ui:
+  window_width: 1680
+  window_height: 960
+  minimum_width: 1280
+  minimum_height: 720
+  theme: pixel_mono
+  motion_mode: game
+  reduced_motion: false
+  respect_os_reduced_motion: true
+  sound_enabled: false
+  preview_mode: original
+  metrics_refresh_ms: 1000
+
+preprocessing:
+  max_edge: 2048
+  jpeg_quality: 88
+  animated_frame_limit: 12
+  long_image_slice_ratio: 3.0
+
+queue:
+  capacity: 256
+  worker_concurrency: 1
+  max_attempts: 3
+  retry_delays_seconds: [1, 5, 30]
+  lease_seconds: 60
+
+providers:
+  pause_all_remote: true
+  vision:
+    active_profile: fake
+    profiles:
+      fake:
+        protocol: fake
+        base_url: http://127.0.0.1:11434/v1
+        api_key: ""
+        model: fake-vision
+        timeout_seconds: 30.0
+        extra_headers: {}
+        endpoint_overrides: {}
+  embedding:
+    active_profile: fake
+    profiles:
+      fake:
+        protocol: fake
+        base_url: http://127.0.0.1:11434/v1
+        api_key: ""
+        model: fake-embedding
+        timeout_seconds: 30.0
+        extra_headers: {}
+        endpoint_overrides: {}
+
+clustering:
+  minimum_cluster_size: 8
+  minimum_samples: 4
+  metric: cosine
+
+logging:
+  level: INFO
+  max_bytes: 10485760
+  backup_count: 5
+
+privacy:
+  telemetry_enabled: false
+  remote_logging_enabled: false
+  auto_update_check: false
+  redact_absolute_paths: true

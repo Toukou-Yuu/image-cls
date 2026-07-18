@@ -1,0 +1,8 @@
+module ImageIndex.Components
+singleton PixelTheme 1.0 PixelTheme.qml
+PixelButton 1.0 PixelButton.qml
+PixelPanel 1.0 PixelPanel.qml
+PixelMeter 1.0 PixelMeter.qml
+PixelInput 1.0 PixelInput.qml
+PixelCheckBox 1.0 PixelCheckBox.qml
+InspectorPanel 1.0 InspectorPanel.qml
