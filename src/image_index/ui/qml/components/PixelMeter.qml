@@ -1,27 +1,32 @@
 import QtQuick
+import QtQuick.Window
 
 Item {
     id: control
     property real value: 0
-    property color fillColor: PixelTheme.ink
     implicitWidth: 100
-    implicitHeight: 10
+    implicitHeight: 12
 
     Rectangle {
         anchors.fill: parent
-        color: PixelTheme.paperBright
+        color: PixelTheme.paper
         border.color: PixelTheme.ink
-        border.width: 1
+        border.width: PixelTheme.hairline(Screen.devicePixelRatio)
     }
-    Rectangle {
+    Row {
         x: 2
         y: 2
-        width: Math.max(0, (parent.width - 4) * Math.min(1, Math.max(0, control.value)))
         height: parent.height - 4
-        color: control.fillColor
-        Behavior on width {
-            enabled: !appViewModel.reducedMotion
-            NumberAnimation { duration: PixelTheme.fastMotion; easing.type: Easing.OutQuad }
+        spacing: 1
+        Repeater {
+            model: 16
+            Rectangle {
+                required property int index
+                width: Math.max(1, (control.width - 19) / 16)
+                height: parent.height
+                color: index / 16 < Math.min(1, Math.max(0, control.value))
+                    ? PixelTheme.ink : PixelTheme.paper
+            }
         }
     }
 }

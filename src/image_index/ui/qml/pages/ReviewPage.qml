@@ -1,32 +1,46 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 import "../components"
 
 Item {
+    id: page
+    readonly property real px: PixelTheme.hairline(Screen.devicePixelRatio)
+
     RowLayout {
         anchors.fill: parent
         spacing: 0
         Rectangle {
-            Layout.preferredWidth: Math.max(470, parent.width * 0.48)
+            Layout.preferredWidth: Math.max(480, parent.width * 0.5)
             Layout.fillHeight: true
             color: PixelTheme.paper
             border.color: PixelTheme.ink
+            border.width: page.px
             ColumnLayout {
                 anchors.fill: parent
                 spacing: 0
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 54
+                    Layout.preferredHeight: 50
                     color: PixelTheme.ink
-                    Text {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 14
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "待确认 / REVIEW QUEUE"
-                        color: PixelTheme.paperBright
-                        font.family: PixelTheme.monoFont
-                        font.pixelSize: PixelTheme.titleSize
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        PixelText {
+                            text: "待确认 / REVIEW QUEUE"
+                            tone: "inverse"
+                            mono: true
+                            font.pixelSize: PixelTheme.titleSize
+                            font.bold: true
+                        }
+                        Item { Layout.fillWidth: true }
+                        PixelText {
+                            text: appViewModel.reviewItems.length + " RECORDS"
+                            tone: "inverse"
+                            mono: true
+                        }
                     }
                 }
                 ListView {
@@ -42,36 +56,31 @@ Item {
                         required property var modelData
                         required property int index
                         width: jobList.width
-                        height: 112
-                        color: index % 2 ? PixelTheme.paperDark : PixelTheme.paperBright
+                        height: 108
+                        color: PixelTheme.paper
                         border.color: PixelTheme.ink
-                        border.width: 1
+                        border.width: page.px
+                        PixelPattern {
+                            anchors.fill: parent
+                            visible: jobRow.modelData.state === "FAILED"
+                            opacity: 0.08
+                            density: 1
+                        }
                         RowLayout {
                             anchors.fill: parent
-                            anchors.margins: 12
+                            anchors.margins: 10
                             ColumnLayout {
                                 Layout.fillWidth: true
-                                Text {
-                                    text: jobRow.modelData.title
-                                    color: PixelTheme.ink
-                                    font.family: PixelTheme.monoFont
-                                    font.pixelSize: PixelTheme.bodySize
-                                    font.bold: true
-                                }
-                                Text {
-                                    text: jobRow.modelData.state + "  //  " + jobRow.modelData.error
-                                    color: jobRow.modelData.state === "FAILED"
-                                        ? PixelTheme.warning : PixelTheme.inkMuted
-                                    font.family: PixelTheme.uiFont
-                                    font.pixelSize: PixelTheme.smallSize
-                                }
-                                PixelMeter {
+                                PixelText { text: jobRow.modelData.title; mono: true; font.bold: true }
+                                PixelText {
+                                    text: jobRow.modelData.state + " // " + jobRow.modelData.error
+                                    elide: Text.ElideRight
                                     Layout.fillWidth: true
-                                    value: jobRow.modelData.progress / 100
                                 }
+                                PixelMeter { Layout.fillWidth: true; value: jobRow.modelData.progress / 100 }
                             }
                             Column {
-                                spacing: 6
+                                spacing: 5
                                 PixelButton {
                                     text: "重试"
                                     enabled: jobRow.modelData.retryable
@@ -93,52 +102,39 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            color: PixelTheme.paperDark
+            color: PixelTheme.paper
+            border.color: PixelTheme.ink
+            border.width: page.px
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 20
-                spacing: 14
-                Text {
-                    text: "任务状态实验台"
-                    color: PixelTheme.ink
-                    font.family: PixelTheme.uiFont
-                    font.pixelSize: 24
-                    font.bold: true
-                }
-                Text {
+                anchors.margins: 18
+                spacing: 12
+                PixelText { text: "任务状态实验台"; font.pixelSize: PixelTheme.titleSize; font.bold: true }
+                PixelText {
                     Layout.fillWidth: true
-                    text: "阶段 0 的 Fake Worker 会依次通过预处理、标注、Embedding、索引与分类状态。它不读取图片、不连接网络，所有数据库写入都由主进程完成。"
-                    color: PixelTheme.inkMuted
-                    font.family: PixelTheme.uiFont
-                    font.pixelSize: PixelTheme.bodySize
+                    text: "Fake Worker 演示完整任务生命周期。不会读取图片、连接网络或绕过主进程写数据库。"
                     wrapMode: Text.Wrap
-                    lineHeight: 1.35
+                    lineHeight: 1.2
                 }
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 220
+                    Layout.preferredHeight: 232
                     color: PixelTheme.ink
-                    Text {
+                    PixelPattern { anchors.fill: parent; foreground: PixelTheme.paper; opacity: 0.09; density: 1 }
+                    PixelText {
                         anchors.fill: parent
                         anchors.margins: 16
-                        text: "DISCOVERED\n  ↓\nSTABILIZING → PREPROCESSING\n  ↓\nANNOTATING → EMBEDDING\n  ↓\nINDEXING → CLASSIFIED → COMPLETED"
-                        color: PixelTheme.paperBright
-                        font.family: PixelTheme.monoFont
-                        font.pixelSize: 15
-                        lineHeight: 1.25
+                        text: "DISCOVERED\n  |\nSTABILIZING -> PREPROCESSING\n  |\nANNOTATING -> EMBEDDING\n  |\nINDEXING -> CLASSIFIED\n  |\nCOMPLETED"
+                        tone: "inverse"
+                        mono: true
+                        font.pixelSize: PixelTheme.titleSize
+                        lineHeight: 1.15
                     }
                 }
                 Row {
                     spacing: 8
-                    PixelButton {
-                        text: "RUN SUCCESS"
-                        onClicked: appViewModel.startDemoJob("success")
-                    }
-                    PixelButton {
-                        text: "RUN FAILURE"
-                        danger: true
-                        onClicked: appViewModel.startDemoJob("failure")
-                    }
+                    PixelButton { text: "RUN SUCCESS"; iconName: "terminal"; onClicked: appViewModel.startDemoJob("success") }
+                    PixelButton { text: "RUN FAILURE"; danger: true; onClicked: appViewModel.startDemoJob("failure") }
                 }
                 Item { Layout.fillHeight: true }
             }

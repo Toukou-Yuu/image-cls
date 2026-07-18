@@ -8,6 +8,7 @@ from PySide6.QtCore import QObject, QUrl
 from PySide6.QtQml import QQmlApplicationEngine
 
 from image_index.application.services import JobService
+from image_index.bootstrap import _load_fonts
 from image_index.domain.models import SystemStatus
 from image_index.infrastructure.config import ConfigFileRepository
 from image_index.infrastructure.database import SqlAlchemyJobRepository, initialize_database
@@ -51,6 +52,8 @@ def test_qml_loads_and_all_pages_switch(
     project_root: Path,
     tmp_path: Path,
 ) -> None:
+    font_ready, diagnostic = _load_fonts(project_root)
+    assert font_ready, diagnostic
     config_repository = ConfigFileRepository(
         project_root / "config/default.yaml",
         tmp_path / "user-data/config.yaml",

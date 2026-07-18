@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QUrl
-from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtGui import QFont, QFontDatabase, QFontInfo, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
 from image_index.application.services import JobService
@@ -35,12 +35,33 @@ def resolve_project_path(root: Path, configured_path: str) -> Path:
     return path if path.is_absolute() else (root / path).resolve()
 
 
-def _load_fonts(root: Path) -> None:
+PIXEL_UI_FONT = "Fusion Pixel 12px Prop zh_hans"
+PIXEL_MONO_FONT = "Fusion Pixel 12px Mono zh_hans"
+
+
+def _load_fonts(root: Path) -> tuple[bool, str]:
     font_dir = root / "src/image_index/ui/assets/fonts"
     if not font_dir.exists():
-        return
+        return False, f"pixel font directory missing: {font_dir}"
+    loaded_families: set[str] = set()
     for font_path in font_dir.glob("*.ttf"):
-        QFontDatabase.addApplicationFont(str(font_path))
+        font_id = QFontDatabase.addApplicationFont(str(font_path))
+        if font_id < 0:
+            continue
+        loaded_families.update(QFontDatabase.applicationFontFamilies(font_id))
+    expected = {PIXEL_UI_FONT, PIXEL_MONO_FONT}
+    missing: list[str] = sorted(expected - loaded_families)
+    inexact: list[str] = sorted(
+        family for family in expected if not QFontInfo(QFont(family)).exactMatch()
+    )
+    if missing or inexact:
+        parts: list[str] = []
+        if missing:
+            parts.append("missing: " + ", ".join(missing))
+        if inexact:
+            parts.append("fallback: " + ", ".join(inexact))
+        return False, "; ".join(parts)
+    return True, ""
 
 
 def main() -> int:
@@ -92,7 +113,9 @@ def main() -> int:
     app = QGuiApplication(sys.argv)
     QCoreApplication.setOrganizationName("IMAGE INDEX")
     QCoreApplication.setApplicationName("IMAGE//INDEX")
-    _load_fonts(root)
+    font_ready, font_diagnostic = _load_fonts(root)
+    if not font_ready:
+        logger.error("Pixel font validation failed: %s", font_diagnostic)
     engine = QQmlApplicationEngine()
     engine.addImageProvider("mock", MockImageProvider())
     view_model = AppViewModel(
@@ -102,6 +125,7 @@ def main() -> int:
         worker=worker,
         metrics=metrics,
         config_path=root / "user-data/config.yaml",
+        font_diagnostic=font_diagnostic,
     )
     engine.rootContext().setContextProperty("appViewModel", view_model)
     qml_path = root / "src/image_index/ui/qml/Main.qml"

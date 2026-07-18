@@ -1,11 +1,13 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 import "../components"
 
 Item {
     id: page
     property int activeTab: 0
+    readonly property real px: PixelTheme.hairline(Screen.devicePixelRatio)
 
     function refreshFields() {
         localeField.text = appViewModel.locale
@@ -27,29 +29,22 @@ Item {
         spacing: 0
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 58
+            Layout.preferredHeight: 54
             color: PixelTheme.ink
             RowLayout {
                 anchors.fill: parent
-                anchors.margins: 10
-                Text {
+                anchors.leftMargin: 12
+                anchors.rightMargin: 10
+                PixelText {
                     text: "设置 / CONFIGURATION"
-                    color: PixelTheme.paperBright
-                    font.family: PixelTheme.monoFont
+                    tone: "inverse"
+                    mono: true
                     font.pixelSize: PixelTheme.titleSize
                     font.bold: true
                 }
                 Item { Layout.fillWidth: true }
-                PixelButton {
-                    text: "常用设置"
-                    selected: page.activeTab === 0
-                    onClicked: page.activeTab = 0
-                }
-                PixelButton {
-                    text: "高级 YAML"
-                    selected: page.activeTab === 1
-                    onClicked: page.activeTab = 1
-                }
+                PixelButton { text: "常用设置"; selected: page.activeTab === 0; onClicked: page.activeTab = 0 }
+                PixelButton { text: "高级 YAML"; selected: page.activeTab === 1; onClicked: page.activeTab = 1 }
             }
         }
 
@@ -63,64 +58,30 @@ Item {
                 clip: true
                 contentWidth: availableWidth
                 ColumnLayout {
-                    width: Math.min(900, parent.width - 48)
+                    width: Math.min(940, parent.width - 48)
                     x: 24
-                    spacing: 14
-                    Item { Layout.preferredHeight: 10 }
-                    Text {
-                        text: "应用与交互"
-                        color: PixelTheme.ink
-                        font.family: PixelTheme.uiFont
-                        font.pixelSize: 22
-                        font.bold: true
-                    }
-                    Text {
-                        text: "标记为 [立即] 的项目保存后热重载；路径和数据库项目需要重启。"
-                        color: PixelTheme.inkMuted
-                        font.family: PixelTheme.uiFont
-                        font.pixelSize: PixelTheme.smallSize
-                    }
+                    spacing: 12
+                    Item { Layout.preferredHeight: 8 }
+                    PixelText { text: "应用与交互"; font.pixelSize: PixelTheme.titleSize; font.bold: true }
+                    PixelText { text: "[立即] 保存后热重载 // [重启] 下次启动生效"; mono: true }
+
+                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: page.px; color: PixelTheme.ink }
                     RowLayout {
                         Layout.fillWidth: true
-                        Text {
-                            text: "界面语言 [立即]"
-                            Layout.preferredWidth: 220
-                            color: PixelTheme.ink
-                            font.family: PixelTheme.uiFont
-                            font.pixelSize: PixelTheme.bodySize
-                        }
-                        PixelInput {
-                            id: localeField
-                            objectName: "localeField"
-                            Layout.fillWidth: true
-                        }
+                        PixelText { text: "界面语言 [立即]"; Layout.preferredWidth: 220 }
+                        PixelInput { id: localeField; objectName: "localeField"; Layout.fillWidth: true }
                     }
-                    PixelCheckBox {
-                        id: reducedCheck
-                        text: "减少动态效果 [立即]"
-                    }
-                    PixelCheckBox {
-                        id: remoteCheck
-                        text: "暂停全部远程请求 [立即]"
-                    }
+                    PixelCheckBox { id: reducedCheck; text: "减少动态效果 [立即]" }
+                    PixelCheckBox { id: remoteCheck; text: "暂停全部远程请求 [立即]" }
 
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 2
-                        color: PixelTheme.ink
-                    }
-                    Text {
-                        text: "视觉 Provider"
-                        color: PixelTheme.ink
-                        font.family: PixelTheme.uiFont
-                        font.pixelSize: 20
-                        font.bold: true
-                    }
+                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 2 * page.px; color: PixelTheme.ink }
+                    PixelText { text: "视觉 Provider"; font.pixelSize: PixelTheme.titleSize; font.bold: true }
+                    PixelText { text: "OPENAI-COMPATIBLE // ACTIVE PROFILE: fake"; mono: true; font.pixelSize: PixelTheme.microSize }
                     PixelInput {
                         id: visionUrl
                         objectName: "visionUrlField"
                         Layout.fillWidth: true
-                        placeholderText: "OpenAI-compatible base URL"
+                        placeholderText: "Base URL"
                     }
                     PixelInput {
                         id: visionKey
@@ -129,18 +90,14 @@ Item {
                         echoMode: TextInput.Password
                     }
 
-                    Text {
-                        text: "Embedding Provider"
-                        color: PixelTheme.ink
-                        font.family: PixelTheme.uiFont
-                        font.pixelSize: 20
-                        font.bold: true
-                    }
+                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: page.px; color: PixelTheme.ink }
+                    PixelText { text: "Embedding Provider"; font.pixelSize: PixelTheme.titleSize; font.bold: true }
+                    PixelText { text: "OPENAI-COMPATIBLE // ACTIVE PROFILE: fake"; mono: true; font.pixelSize: PixelTheme.microSize }
                     PixelInput {
                         id: embeddingUrl
                         objectName: "embeddingUrlField"
                         Layout.fillWidth: true
-                        placeholderText: "OpenAI-compatible base URL"
+                        placeholderText: "Base URL"
                     }
                     PixelInput {
                         id: embeddingKey
@@ -153,6 +110,7 @@ Item {
                         PixelButton {
                             objectName: "saveSettingsButton"
                             text: "保存配置"
+                            iconName: "save"
                             onClicked: appViewModel.saveSettings(
                                 localeField.text,
                                 reducedCheck.checked,
@@ -163,33 +121,29 @@ Item {
                                 embeddingKey.text
                             )
                         }
-                        PixelButton {
-                            text: "从磁盘重载"
-                            onClicked: appViewModel.reloadConfig()
-                        }
+                        PixelButton { text: "从磁盘重载"; onClicked: appViewModel.reloadConfig() }
                     }
-                    Item { Layout.preferredHeight: 24 }
+                    Item { Layout.preferredHeight: 20 }
                 }
             }
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 16
+                anchors.margins: 14
                 visible: page.activeTab === 1
-                spacing: 10
+                spacing: 8
                 RowLayout {
                     Layout.fillWidth: true
-                    Text {
-                        text: "ADVANCED YAML // 密钥显示为保留占位符"
-                        color: PixelTheme.ink
-                        font.family: PixelTheme.monoFont
-                        font.pixelSize: PixelTheme.bodySize
+                    PixelText {
+                        text: "ADVANCED YAML // 密钥使用保留占位符"
+                        mono: true
                         font.bold: true
                     }
                     Item { Layout.fillWidth: true }
                     PixelButton {
                         objectName: "saveYamlButton"
                         text: "校验并保存"
+                        iconName: "save"
                         onClicked: appViewModel.saveRawConfig(rawEditor.text)
                     }
                 }
@@ -198,16 +152,17 @@ Item {
                     objectName: "rawYamlEditor"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    color: PixelTheme.paperBright
-                    selectionColor: PixelTheme.paperBright
+                    color: PixelTheme.paper
+                    selectionColor: PixelTheme.paper
                     selectedTextColor: PixelTheme.ink
                     font.family: PixelTheme.monoFont
-                    font.pixelSize: 13
+                    font.pixelSize: PixelTheme.bodySize
+                    renderType: Text.NativeRendering
                     wrapMode: TextEdit.NoWrap
                     background: Rectangle {
                         color: PixelTheme.ink
-                        border.color: rawEditor.activeFocus ? PixelTheme.warning : PixelTheme.ink
-                        border.width: rawEditor.activeFocus ? 2 : 1
+                        border.color: PixelTheme.ink
+                        border.width: rawEditor.activeFocus ? 2 * page.px : page.px
                     }
                 }
             }
@@ -215,18 +170,19 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: appViewModel.configIssues.length > 0 ? 72 : 0
+            Layout.preferredHeight: appViewModel.configIssues.length > 0 ? 64 : 0
             visible: height > 0
-            color: PixelTheme.warning
-            Text {
+            color: PixelTheme.ink
+            PixelPattern { anchors.fill: parent; foreground: PixelTheme.paper; opacity: 0.12; density: 1 }
+            PixelText {
                 anchors.fill: parent
                 anchors.margins: 8
                 text: appViewModel.configIssues.length > 0
-                    ? appViewModel.configIssues[0].field + ": " + appViewModel.configIssues[0].message
+                    ? "CONFIG ERROR // " + appViewModel.configIssues[0].field
+                        + ": " + appViewModel.configIssues[0].message
                     : ""
-                color: PixelTheme.paperBright
-                font.family: PixelTheme.monoFont
-                font.pixelSize: PixelTheme.smallSize
+                tone: "inverse"
+                mono: true
                 wrapMode: Text.Wrap
             }
         }

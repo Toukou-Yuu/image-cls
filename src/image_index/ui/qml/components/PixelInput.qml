@@ -1,20 +1,24 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Window
 
 TextField {
     id: control
-    implicitHeight: 36
+    implicitHeight: 34
     color: PixelTheme.ink
     selectionColor: PixelTheme.ink
-    selectedTextColor: PixelTheme.paperBright
-    placeholderTextColor: PixelTheme.inkMuted
+    selectedTextColor: PixelTheme.paper
+    placeholderTextColor: PixelTheme.ink
     font.family: PixelTheme.uiFont
     font.pixelSize: PixelTheme.bodySize
-    leftPadding: 10
-    rightPadding: 10
+    renderType: Text.NativeRendering
+    leftPadding: 9
+    rightPadding: 9
     background: Rectangle {
-        color: PixelTheme.paperBright
-        border.color: control.activeFocus ? PixelTheme.warning : PixelTheme.ink
-        border.width: control.activeFocus ? 2 : 1
+        color: PixelTheme.paper
+        border.color: PixelTheme.ink
+        border.width: control.activeFocus
+            ? 2 * PixelTheme.hairline(Screen.devicePixelRatio)
+            : PixelTheme.hairline(Screen.devicePixelRatio)
     }
 }

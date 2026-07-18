@@ -96,6 +96,7 @@ class AppViewModel(QObject):
         worker: WorkerGateway,
         metrics: SystemMetrics,
         config_path: Path,
+        font_diagnostic: str = "",
     ) -> None:
         super().__init__()
         self._config_repository = config_repository
@@ -103,6 +104,7 @@ class AppViewModel(QObject):
         self._job_service = job_service
         self._worker = worker
         self._config_path = config_path
+        self._font_diagnostic = font_diagnostic
         self._config = config_repository.current
         self._current_page = 0
         self._selected: dict[str, Any] = {}
@@ -267,6 +269,10 @@ class AppViewModel(QObject):
     def toast(self) -> str:
         return self._toast
 
+    @Property(str, constant=True)
+    def fontDiagnostic(self) -> str:
+        return self._font_diagnostic
+
     @Property(str, notify=configChanged)
     def configYaml(self) -> str:
         return self._config_repository.snapshot().redacted_yaml_text
@@ -325,9 +331,38 @@ class AppViewModel(QObject):
         if record is None and item_id.startswith("style-"):
             index = int(item_id.split("-")[1])
             record = self._gallery_records[index]
+            style = self._style_cards[index]
+            self._select_record(record)
+            self._selected.update(
+                {
+                    "id": selected_id,
+                    "title": style["title"],
+                    "summary": "独立于人物与场景的画法、笔触、材质与明暗关系。",
+                    "tags": style["traits"] + ["风格家族"],
+                    "similarity": 0.91 - index * 0.013,
+                }
+            )
+            self.selectedChanged.emit()
+            return
         if record is None and item_id.startswith("cluster-"):
             index = int(item_id.split("-")[1])
             record = self._gallery_records[index]
+            cluster = self._cluster_cards[index]
+            self._select_record(record)
+            self._selected.update(
+                {
+                    "id": selected_id,
+                    "title": cluster["title"],
+                    "summary": (
+                        f"{cluster['count']} 个样本；簇内密度 "
+                        f"{cluster['density']:.2f}，由特征空间自动形成。"
+                    ),
+                    "tags": ["自动簇", "无监督", f"密度-{cluster['density']:.2f}"],
+                    "similarity": cluster["density"],
+                }
+            )
+            self.selectedChanged.emit()
+            return
         if record is not None:
             self._select_record(record)
             self._selected["id"] = selected_id
@@ -486,7 +521,7 @@ class AppViewModel(QObject):
                     "title": "等待模拟任务",
                     "state": "EMPTY",
                     "progress": 0,
-                    "error": "使用顶部 RUN/FAIL 按钮创建任务",
+                    "error": "使用本页任务实验台创建模拟任务",
                     "retryable": False,
                 }
             ]

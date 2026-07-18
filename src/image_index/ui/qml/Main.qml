@@ -17,6 +17,9 @@ ApplicationWindow {
     title: "IMAGE//INDEX"
     flags: Qt.Window | Qt.FramelessWindowHint
 
+    readonly property real px: PixelTheme.hairline(Screen.devicePixelRatio)
+    readonly property var pageNames: ["内容投影", "风格投影", "自动聚类", "待确认", "配置"]
+
     Shortcut { sequence: "Ctrl+1"; onActivated: appViewModel.switchPage(0) }
     Shortcut { sequence: "Ctrl+2"; onActivated: appViewModel.switchPage(1) }
     Shortcut { sequence: "Ctrl+3"; onActivated: appViewModel.switchPage(2) }
@@ -28,20 +31,23 @@ ApplicationWindow {
 
     Rectangle {
         anchors.fill: parent
-        anchors.margins: 1
+        anchors.margins: window.px
         color: PixelTheme.paper
         border.color: PixelTheme.ink
-        border.width: 2
+        border.width: 2 * window.px
 
         ColumnLayout {
             anchors.fill: parent
+            anchors.margins: window.px
             spacing: 0
 
             Rectangle {
                 id: titleBar
                 Layout.fillWidth: true
                 Layout.preferredHeight: PixelTheme.topHeight
-                color: PixelTheme.ink
+                color: PixelTheme.paper
+                border.color: PixelTheme.ink
+                border.width: window.px
 
                 DragHandler {
                     target: null
@@ -56,100 +62,177 @@ ApplicationWindow {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 14
-                    spacing: 12
-                    Text {
-                        text: "IMAGE//INDEX"
-                        color: PixelTheme.paperBright
-                        font.family: PixelTheme.monoFont
-                        font.pixelSize: 20
-                        font.bold: true
-                    }
+                    spacing: 0
+
                     Rectangle {
-                        Layout.preferredWidth: 2
-                        Layout.preferredHeight: 28
-                        color: PixelTheme.paperBright
-                    }
-                    Text {
-                        text: ["CONTENT", "STYLE", "CLUSTER", "REVIEW", "CONFIG"][appViewModel.currentPage]
-                        color: PixelTheme.paperDark
-                        font.family: PixelTheme.monoFont
-                        font.pixelSize: PixelTheme.smallSize
-                    }
-                    Item { Layout.fillWidth: true }
-                    PixelButton {
-                        text: "RUN"
-                        hint: "启动成功路径模拟任务"
-                        onClicked: appViewModel.startDemoJob("success")
-                    }
-                    PixelButton {
-                        text: "FAIL"
-                        danger: true
-                        hint: "启动可重试失败任务"
-                        onClicked: appViewModel.startDemoJob("failure")
-                    }
-                    PixelButton {
-                        text: appViewModel.remotePaused ? "REMOTE: PAUSED" : "REMOTE: ON"
-                        selected: appViewModel.remotePaused
-                        hint: "暂停或恢复全部远程请求（P）"
-                        onClicked: appViewModel.toggleRemotePause()
-                    }
-                    Item {
-                        id: windowButtons
-                        Layout.preferredWidth: 126
+                        Layout.preferredWidth: 270
                         Layout.fillHeight: true
-                        Row {
+                        color: PixelTheme.ink
+                        PixelText {
+                            anchors.centerIn: parent
+                            text: "IMAGE//INDEX"
+                            tone: "inverse"
+                            mono: true
+                            font.pixelSize: PixelTheme.displaySize
+                            font.bold: true
+                        }
+                    }
+
+                    Repeater {
+                        model: [
+                            { icon: "folder", label: "打开图库" },
+                            { icon: "save", label: "保存视图" },
+                            { icon: "search", label: "搜索" },
+                            { icon: "list", label: "列表" },
+                            { icon: "cluster", label: "关系" },
+                            { icon: "terminal", label: "任务" },
+                            { icon: "settings", label: "设置" }
+                        ]
+                        delegate: Rectangle {
+                            id: toolCell
+                            required property var modelData
+                            required property int index
+                            visible: titleBar.width >= 1500 || index < 3
+                            Layout.preferredWidth: visible ? 58 : 0
+                            Layout.fillHeight: true
+                            color: toolMouse.pressed ? PixelTheme.ink : PixelTheme.paper
+                            border.color: PixelTheme.ink
+                            border.width: window.px
+                            PixelIcon {
+                                anchors.centerIn: parent
+                                width: 20
+                                height: 20
+                                pixelScale: 2
+                                name: toolCell.modelData.icon
+                                foreground: toolMouse.pressed ? PixelTheme.paper : PixelTheme.ink
+                            }
+                            MouseArea {
+                                id: toolMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: {
+                                    if (toolCell.index === 5) appViewModel.switchPage(3)
+                                    else if (toolCell.index === 6) appViewModel.switchPage(4)
+                                }
+                            }
+                            ToolTip.visible: toolMouse.containsMouse
+                            ToolTip.text: toolCell.modelData.label
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.preferredWidth: titleBar.width >= 1500 ? 214 : 180
+                        Layout.fillHeight: true
+                        color: PixelTheme.paper
+                        border.color: PixelTheme.ink
+                        border.width: window.px
+                        RowLayout {
                             anchors.fill: parent
-                            Repeater {
-                                model: ["—", "□", "×"]
-                                delegate: Rectangle {
-                                    required property var modelData
-                                    required property int index
-                                    width: 42
-                                    height: titleBar.height
-                                    color: buttonMouse.pressed ? PixelTheme.paperBright
-                                        : buttonMouse.containsMouse ? PixelTheme.inkMuted : PixelTheme.ink
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: modelData
-                                        color: buttonMouse.pressed ? PixelTheme.ink : PixelTheme.paperBright
-                                        font.family: PixelTheme.monoFont
-                                        font.pixelSize: 18
-                                    }
-                                    MouseArea {
-                                        id: buttonMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        onClicked: {
-                                            if (index === 0) window.showMinimized()
-                                            else if (index === 1) {
-                                                if (window.visibility === Window.Maximized) window.showNormal()
-                                                else window.showMaximized()
-                                            } else window.close()
-                                        }
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 10
+                            PixelText {
+                                Layout.fillWidth: true
+                                text: window.pageNames[appViewModel.currentPage]
+                                mono: true
+                                font.bold: true
+                            }
+                            PixelText { text: "▼"; mono: true }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.preferredWidth: titleBar.width >= 1500 ? 190 : 160
+                        Layout.fillHeight: true
+                        color: PixelTheme.paper
+                        border.color: PixelTheme.ink
+                        border.width: window.px
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: 4
+                            PixelText { text: "处理器"; mono: true; font.pixelSize: PixelTheme.microSize }
+                            Row {
+                                spacing: 7
+                                PixelMeter { width: 110; value: appViewModel.systemStatus.cpu / 100 }
+                                PixelText { text: appViewModel.systemStatus.cpu + "%"; mono: true }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        visible: titleBar.width >= 1500
+                        Layout.preferredWidth: visible ? 168 : 0
+                        Layout.fillHeight: true
+                        color: PixelTheme.paper
+                        border.color: PixelTheme.ink
+                        border.width: window.px
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: 3
+                            PixelText { text: "向量库"; mono: true; font.pixelSize: PixelTheme.microSize }
+                            PixelText { text: "1.24B / 2.00B"; mono: true }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        color: PixelTheme.paper
+                        border.color: PixelTheme.ink
+                        border.width: window.px
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: 3
+                            PixelText { text: "索引状态"; mono: true; font.pixelSize: PixelTheme.microSize }
+                            PixelText { text: appViewModel.remotePaused ? "暂停" : "正常"; mono: true; font.bold: true }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.preferredWidth: 42
+                        Layout.fillHeight: true
+                        color: appViewModel.remotePaused ? PixelTheme.ink : PixelTheme.paper
+                        border.color: PixelTheme.ink
+                        border.width: window.px
+                        PixelIcon {
+                            anchors.centerIn: parent
+                            name: appViewModel.remotePaused ? "pause" : "status"
+                            foreground: appViewModel.remotePaused ? PixelTheme.paper : PixelTheme.ink
+                        }
+                        MouseArea { anchors.fill: parent; onClicked: appViewModel.toggleRemotePause() }
+                    }
+
+                    Row {
+                        Layout.preferredWidth: 96
+                        Layout.fillHeight: true
+                        Repeater {
+                            model: ["_", "□", "X"]
+                            delegate: Rectangle {
+                                required property var modelData
+                                required property int index
+                                width: 32
+                                height: titleBar.height
+                                color: winMouse.pressed ? PixelTheme.ink : PixelTheme.paper
+                                border.color: PixelTheme.ink
+                                border.width: window.px
+                                PixelText {
+                                    anchors.centerIn: parent
+                                    text: modelData
+                                    mono: true
+                                    tone: winMouse.pressed ? "inverse" : "normal"
+                                }
+                                MouseArea {
+                                    id: winMouse
+                                    anchors.fill: parent
+                                    onClicked: {
+                                        if (index === 0) window.showMinimized()
+                                        else if (index === 1) {
+                                            if (window.visibility === Window.Maximized) window.showNormal()
+                                            else window.showMaximized()
+                                        } else window.close()
                                     }
                                 }
                             }
                         }
-                    }
-                }
-
-                Rectangle {
-                    width: 52
-                    height: 2
-                    y: parent.height - 3
-                    color: PixelTheme.warning
-                    opacity: appViewModel.reducedMotion ? 0 : 0.9
-                    SequentialAnimation on x {
-                        running: !appViewModel.reducedMotion
-                        loops: Animation.Infinite
-                        NumberAnimation {
-                            from: 0
-                            to: Math.max(0, titleBar.width - 52)
-                            duration: 3600
-                            easing.type: Easing.Linear
-                        }
-                        PauseAnimation { duration: 900 }
                     }
                 }
             }
@@ -158,56 +241,72 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 0
+
                 Rectangle {
                     id: nav
                     Layout.preferredWidth: PixelTheme.navWidth
                     Layout.fillHeight: true
-                    color: PixelTheme.paperDark
+                    color: PixelTheme.paper
                     border.color: PixelTheme.ink
-                    border.width: 1
+                    border.width: window.px
+                    activeFocusOnTab: true
+
                     ColumnLayout {
                         anchors.fill: parent
-                        anchors.margins: 10
-                        spacing: 8
-                        Text {
-                            text: "PROJECTIONS"
-                            color: PixelTheme.inkMuted
-                            font.family: PixelTheme.monoFont
-                            font.pixelSize: 10
-                        }
+                        spacing: 0
                         Repeater {
-                            model: ["01  内容相似", "02  视觉风格", "03  自动聚类", "04  待确认", "05  设置"]
-                            delegate: PixelButton {
+                            model: [
+                                { icon: "content", text: "内容" },
+                                { icon: "style", text: "风格" },
+                                { icon: "cluster", text: "聚类" },
+                                { icon: "review", text: "待确认" },
+                                { icon: "settings", text: "设置" }
+                            ]
+                            delegate: Rectangle {
+                                id: navRow
                                 required property var modelData
                                 required property int index
                                 Layout.fillWidth: true
-                                text: modelData
-                                selected: appViewModel.currentPage === index
-                                onClicked: appViewModel.switchPage(index)
+                                Layout.preferredHeight: 70
+                                color: appViewModel.currentPage === index ? PixelTheme.ink : PixelTheme.paper
+                                border.color: PixelTheme.ink
+                                border.width: window.px
+                                Row {
+                                    anchors.centerIn: parent
+                                    spacing: 12
+                                    PixelIcon {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: navRow.modelData.icon
+                                        foreground: appViewModel.currentPage === navRow.index
+                                            ? PixelTheme.paper : PixelTheme.ink
+                                    }
+                                    PixelText {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: navRow.modelData.text
+                                        tone: appViewModel.currentPage === navRow.index ? "inverse" : "normal"
+                                        font.pixelSize: PixelTheme.titleSize
+                                        font.bold: appViewModel.currentPage === navRow.index
+                                    }
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: appViewModel.switchPage(navRow.index)
+                                }
                             }
                         }
                         Item { Layout.fillHeight: true }
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 104
-                            color: PixelTheme.ink
+                            Layout.preferredHeight: 92
+                            color: PixelTheme.paper
+                            border.color: PixelTheme.ink
+                            border.width: window.px
+                            PixelPattern { anchors.fill: parent; opacity: 0.12; density: 1 }
                             Column {
                                 anchors.centerIn: parent
-                                spacing: 7
-                                Text {
-                                    text: "PHASE 0"
-                                    color: PixelTheme.paperBright
-                                    font.family: PixelTheme.monoFont
-                                    font.pixelSize: PixelTheme.bodySize
-                                    font.bold: true
-                                }
-                                Text {
-                                    text: "DEMO DATA\nNO FILE IO\nNO REMOTE AI"
-                                    color: PixelTheme.paperDark
-                                    font.family: PixelTheme.monoFont
-                                    font.pixelSize: 10
-                                    lineHeight: 1.2
-                                }
+                                spacing: 4
+                                PixelText { text: "PHASE 0"; mono: true; font.bold: true }
+                                PixelText { text: "DEMO / READ ONLY"; mono: true; font.pixelSize: PixelTheme.microSize }
                             }
                         }
                     }
@@ -218,83 +317,82 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     currentIndex: appViewModel.currentPage
-                    ContentPage {
-                        opacity: StackLayout.isCurrentItem ? 1 : 0
-                        Behavior on opacity {
-                            NumberAnimation {
-                                duration: appViewModel.reducedMotion ? 0 : PixelTheme.pageMotion
-                                easing.type: Easing.OutCubic
-                            }
-                        }
-                    }
-                    StylePage {
-                        opacity: StackLayout.isCurrentItem ? 1 : 0
-                        Behavior on opacity {
-                            NumberAnimation {
-                                duration: appViewModel.reducedMotion ? 0 : PixelTheme.pageMotion
-                                easing.type: Easing.OutCubic
-                            }
-                        }
-                    }
-                    ClusterPage {
-                        opacity: StackLayout.isCurrentItem ? 1 : 0
-                        Behavior on opacity {
-                            NumberAnimation {
-                                duration: appViewModel.reducedMotion ? 0 : PixelTheme.pageMotion
-                                easing.type: Easing.OutCubic
-                            }
-                        }
-                    }
-                    ReviewPage {
-                        opacity: StackLayout.isCurrentItem ? 1 : 0
-                        Behavior on opacity {
-                            NumberAnimation {
-                                duration: appViewModel.reducedMotion ? 0 : PixelTheme.pageMotion
-                                easing.type: Easing.OutCubic
-                            }
-                        }
-                    }
-                    SettingsPage {
-                        opacity: StackLayout.isCurrentItem ? 1 : 0
-                        Behavior on opacity {
-                            NumberAnimation {
-                                duration: appViewModel.reducedMotion ? 0 : PixelTheme.pageMotion
-                                easing.type: Easing.OutCubic
-                            }
-                        }
-                    }
+                    ContentPage { }
+                    StylePage { }
+                    ClusterPage { }
+                    ReviewPage { }
+                    SettingsPage { }
                 }
             }
 
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: PixelTheme.statusHeight
-                color: PixelTheme.ink
+                color: PixelTheme.paper
+                border.color: PixelTheme.ink
+                border.width: window.px
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    spacing: 16
-                    Text {
-                        text: appViewModel.toast
-                        color: PixelTheme.paperBright
-                        font.family: PixelTheme.monoFont
-                        font.pixelSize: 10
-                        elide: Text.ElideRight
+                    spacing: 0
+                    Rectangle {
                         Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        color: PixelTheme.paper
+                        border.color: PixelTheme.ink
+                        border.width: window.px
+                        PixelText {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - 20
+                            text: appViewModel.toast
+                            mono: true
+                            font.pixelSize: PixelTheme.microSize
+                            elide: Text.ElideRight
+                        }
                     }
-                    Text {
-                        text: "DB " + appViewModel.systemStatus.database
-                            + "  QUEUE " + appViewModel.systemStatus.queueDepth
-                            + "  CPU " + appViewModel.systemStatus.cpu + "%"
-                            + "  RAM " + appViewModel.systemStatus.ram + "%"
-                            + "  GPU " + (appViewModel.systemStatus.gpu === null
-                                ? "N/A" : appViewModel.systemStatus.gpu + "%")
-                        color: PixelTheme.paperDark
-                        font.family: PixelTheme.monoFont
-                        font.pixelSize: 10
+                    Repeater {
+                        model: [
+                            "DB " + appViewModel.systemStatus.database,
+                            "CPU " + appViewModel.systemStatus.cpu + "%",
+                            "RAM " + appViewModel.systemStatus.ram + "%",
+                            "GPU " + (appViewModel.systemStatus.gpu === null ? "N/A" : appViewModel.systemStatus.gpu + "%"),
+                            "QUEUE " + appViewModel.systemStatus.queueDepth
+                        ]
+                        delegate: Rectangle {
+                            required property var modelData
+                            Layout.preferredWidth: 118
+                            Layout.fillHeight: true
+                            color: PixelTheme.paper
+                            border.color: PixelTheme.ink
+                            border.width: window.px
+                            PixelText {
+                                anchors.centerIn: parent
+                                text: modelData
+                                mono: true
+                                font.pixelSize: PixelTheme.microSize
+                            }
+                        }
                     }
                 }
+            }
+        }
+
+        Rectangle {
+            z: 100
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.topMargin: PixelTheme.topHeight
+            height: visible ? 30 : 0
+            visible: appViewModel.fontDiagnostic.length > 0
+            color: PixelTheme.ink
+            PixelText {
+                anchors.centerIn: parent
+                text: "FONT FALLBACK // " + appViewModel.fontDiagnostic
+                tone: "inverse"
+                mono: true
+                font.bold: true
             }
         }
     }

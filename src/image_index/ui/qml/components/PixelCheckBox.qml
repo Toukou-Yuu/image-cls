@@ -1,32 +1,31 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Window
 
 CheckBox {
     id: control
     spacing: 8
     activeFocusOnTab: true
     indicator: Rectangle {
-        implicitWidth: 20
-        implicitHeight: 20
+        implicitWidth: 18
+        implicitHeight: 18
         x: control.leftPadding
         y: parent.height / 2 - height / 2
-        color: control.checked ? PixelTheme.ink : PixelTheme.paperBright
-        border.color: control.activeFocus ? PixelTheme.warning : PixelTheme.ink
-        border.width: control.activeFocus ? 2 : 1
-        Text {
+        color: control.checked ? PixelTheme.ink : PixelTheme.paper
+        border.color: PixelTheme.ink
+        border.width: control.activeFocus
+            ? 2 * PixelTheme.hairline(Screen.devicePixelRatio)
+            : PixelTheme.hairline(Screen.devicePixelRatio)
+        PixelText {
             anchors.centerIn: parent
-            text: control.checked ? "×" : ""
-            color: PixelTheme.paperBright
-            font.family: PixelTheme.monoFont
-            font.pixelSize: 18
+            text: control.checked ? "X" : ""
+            tone: "inverse"
+            mono: true
         }
     }
-    contentItem: Text {
+    contentItem: PixelText {
         leftPadding: control.indicator.width + control.spacing
         text: control.text
-        color: PixelTheme.ink
-        font.family: PixelTheme.uiFont
-        font.pixelSize: PixelTheme.bodySize
         verticalAlignment: Text.AlignVCenter
     }
 }

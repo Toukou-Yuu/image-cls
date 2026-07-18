@@ -1,10 +1,13 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 import "../components"
 
 Item {
     id: page
+    readonly property real px: PixelTheme.hairline(Screen.devicePixelRatio)
+
     RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -13,34 +16,32 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             color: PixelTheme.paper
+            border.color: PixelTheme.ink
+            border.width: page.px
 
             ColumnLayout {
                 anchors.fill: parent
                 spacing: 0
+
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 48
-                    color: PixelTheme.paperBright
+                    color: PixelTheme.paper
                     border.color: PixelTheme.ink
-                    border.width: 1
+                    border.width: page.px
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 14
-                        anchors.rightMargin: 14
-                        Text {
-                            text: "内容相似 / CONTENT PROJECTION"
-                            color: PixelTheme.ink
-                            font.family: PixelTheme.monoFont
-                            font.pixelSize: PixelTheme.bodySize
-                            font.bold: true
+                        anchors.margins: 7
+                        spacing: 7
+                        PixelInput {
+                            Layout.fillWidth: true
+                            placeholderText: "搜索图片、场景或标签"
                         }
-                        Item { Layout.fillWidth: true }
-                        Text {
-                            text: "主题与场景优先 · 1,000 DEMO ITEMS"
-                            color: PixelTheme.inkMuted
-                            font.family: PixelTheme.uiFont
-                            font.pixelSize: PixelTheme.smallSize
-                        }
+                        PixelButton { text: "筛选"; iconName: "filter"; implicitWidth: 82 }
+                        PixelButton { text: "紧凑"; iconName: "list"; implicitWidth: 82 }
+                        PixelButton { text: "网格"; iconName: "grid"; selected: true; implicitWidth: 82 }
+                        PixelButton { text: "参数"; iconName: "settings"; implicitWidth: 82 }
+                        PixelButton { text: "···"; implicitWidth: 46 }
                     }
                 }
 
@@ -52,116 +53,126 @@ Item {
                     spacing: 0
                     model: appViewModel.contentGroups
                     boundsBehavior: Flickable.StopAtBounds
+                    keyNavigationEnabled: true
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                     delegate: Item {
                         id: groupDelegate
                         required property var modelData
                         width: groupList.width
-                        height: 190
+                        height: 178
+
                         Column {
                             anchors.fill: parent
                             spacing: 0
+
                             Rectangle {
                                 width: parent.width
                                 height: 34
-                                color: PixelTheme.ink
-                                Row {
+                                color: PixelTheme.paper
+                                border.color: PixelTheme.ink
+                                border.width: page.px
+                                RowLayout {
                                     anchors.fill: parent
-                                    anchors.leftMargin: 12
-                                    anchors.rightMargin: 12
-                                    spacing: 12
-                                    Text {
-                                        anchors.verticalCenter: parent.verticalCenter
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    spacing: 8
+                                    PixelIcon { name: "content"; width: 16; height: 16 }
+                                    PixelText {
                                         text: groupDelegate.modelData.title
-                                        color: PixelTheme.paperBright
-                                        font.family: PixelTheme.uiFont
-                                        font.pixelSize: PixelTheme.bodySize
                                         font.bold: true
                                     }
-                                    Text {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: "[" + groupDelegate.modelData.count + "]"
-                                        color: PixelTheme.paperDark
-                                        font.family: PixelTheme.monoFont
-                                        font.pixelSize: PixelTheme.smallSize
+                                    PixelText {
+                                        text: "(" + groupDelegate.modelData.count.toLocaleString() + ")"
+                                        mono: true
                                     }
+                                    Item { Layout.fillWidth: true }
+                                    Rectangle {
+                                        Layout.preferredWidth: 92
+                                        Layout.preferredHeight: 22
+                                        color: PixelTheme.paper
+                                        border.color: PixelTheme.ink
+                                        border.width: page.px
+                                        PixelText {
+                                            anchors.centerIn: parent
+                                            text: "占比 " + (6.1 + index * 1.4).toFixed(1) + "%"
+                                            mono: true
+                                            font.pixelSize: PixelTheme.microSize
+                                        }
+                                    }
+                                    PixelText { text: ">"; mono: true; font.bold: true }
                                 }
                             }
+
                             ListView {
                                 id: strip
                                 width: parent.width
-                                height: 156
+                                height: 144
                                 orientation: ListView.Horizontal
                                 clip: true
                                 spacing: 8
                                 leftMargin: 10
                                 rightMargin: 10
-                                topMargin: 8
+                                topMargin: 7
+                                bottomMargin: 7
                                 model: groupDelegate.modelData.items
                                 boundsBehavior: Flickable.StopAtBounds
                                 ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+
                                 delegate: Item {
                                     id: thumb
                                     required property var modelData
-                                    width: 156
-                                    height: 132
-                                    y: mouse.pressed && !appViewModel.reducedMotion ? 1 : 0
+                                    width: 176
+                                    height: 126
+                                    y: thumbMouse.pressed && !appViewModel.reducedMotion ? page.px : 0
+
                                     Rectangle {
                                         id: thumbFrame
                                         anchors.fill: parent
-                                        color: PixelTheme.paperBright
-                                        border.color: appViewModel.selected.id === thumb.modelData.id
-                                            ? PixelTheme.warning : PixelTheme.ink
-                                        border.width: appViewModel.selected.id === thumb.modelData.id ? 3 : 1
+                                        color: PixelTheme.paper
+                                        border.color: PixelTheme.ink
+                                        border.width: appViewModel.selected.id === thumb.modelData.id
+                                            ? 3 * page.px : page.px
+
                                         Image {
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.top: parent.top
                                             height: 96
-                                            anchors.margins: 4
+                                            anchors.margins: appViewModel.selected.id === thumb.modelData.id ? 5 : 3
                                             source: thumb.modelData.imageUrl
+                                            sourceSize: Qt.size(352, 192)
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
                                             smooth: false
+                                            mipmap: false
                                         }
-                                        Text {
+                                        PixelText {
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
-                                            anchors.margins: 6
+                                            anchors.margins: 5
                                             text: thumb.modelData.title + "  "
                                                 + Math.round(thumb.modelData.similarity * 100) + "%"
-                                            color: PixelTheme.ink
-                                            font.family: PixelTheme.monoFont
-                                            font.pixelSize: 10
+                                            mono: true
+                                            font.pixelSize: PixelTheme.microSize
                                             elide: Text.ElideRight
                                         }
                                     }
                                     MouseArea {
-                                        id: mouse
+                                        id: thumbMouse
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: {
                                             appViewModel.selectMockItem(thumb.modelData.id)
-                                            flash.restart()
+                                            selectFlash.restart()
                                         }
                                     }
                                     SequentialAnimation {
-                                        id: flash
-                                        running: false
-                                        ColorAnimation {
-                                            target: thumbFrame
-                                            property: "color"
-                                            to: PixelTheme.ink
-                                            duration: appViewModel.reducedMotion ? 0 : 55
-                                        }
-                                        ColorAnimation {
-                                            target: thumbFrame
-                                            property: "color"
-                                            to: PixelTheme.paperBright
-                                            duration: appViewModel.reducedMotion ? 0 : 110
-                                        }
+                                        id: selectFlash
+                                        PropertyAction { target: thumbFrame; property: "color"; value: PixelTheme.ink }
+                                        PauseAnimation { duration: appViewModel.reducedMotion ? 0 : 45 }
+                                        PropertyAction { target: thumbFrame; property: "color"; value: PixelTheme.paper }
                                     }
                                 }
                             }
@@ -174,7 +185,7 @@ Item {
         InspectorPanel {
             Layout.preferredWidth: PixelTheme.inspectorWidth
             Layout.fillHeight: true
-            contextLabel: "内容检查器"
+            contextLabel: "主题"
         }
     }
 }

@@ -1,9 +1,13 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 import "../components"
 
 Item {
+    id: page
+    readonly property real px: PixelTheme.hairline(Screen.devicePixelRatio)
+
     RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -11,38 +15,35 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             color: PixelTheme.paper
+            border.color: PixelTheme.ink
+            border.width: page.px
             ColumnLayout {
                 anchors.fill: parent
                 spacing: 0
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 70
+                    Layout.preferredHeight: 58
                     color: PixelTheme.ink
                     RowLayout {
                         anchors.fill: parent
-                        anchors.margins: 14
+                        anchors.leftMargin: 14
+                        anchors.rightMargin: 14
                         Column {
-                            Text {
+                            PixelText {
                                 text: "视觉风格 / STYLE FAMILIES"
-                                color: PixelTheme.paperBright
-                                font.family: PixelTheme.monoFont
+                                tone: "inverse"
+                                mono: true
                                 font.pixelSize: PixelTheme.titleSize
                                 font.bold: true
                             }
-                            Text {
-                                text: "忽略人物与场景，只观察画法、色彩、笔触和材质"
-                                color: PixelTheme.paperDark
-                                font.family: PixelTheme.uiFont
-                                font.pixelSize: PixelTheme.smallSize
+                            PixelText {
+                                text: "忽略人物与场景 // 画法 · 色彩 · 笔触 · 材质"
+                                tone: "inverse"
+                                font.pixelSize: PixelTheme.microSize
                             }
                         }
                         Item { Layout.fillWidth: true }
-                        Text {
-                            text: "12 STYLE BOARDS"
-                            color: PixelTheme.paperBright
-                            font.family: PixelTheme.monoFont
-                            font.pixelSize: PixelTheme.smallSize
-                        }
+                        PixelText { text: "12 STYLE BOARDS"; tone: "inverse"; mono: true }
                     }
                 }
                 GridView {
@@ -50,11 +51,9 @@ Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
-                    cellWidth: Math.max(238, Math.floor((width - 1) / 3))
-                    cellHeight: 226
+                    cellWidth: Math.max(220, Math.floor(width / 3))
+                    cellHeight: 214
                     model: appViewModel.styleCards
-                    leftMargin: 12
-                    topMargin: 12
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                     delegate: Item {
@@ -64,45 +63,53 @@ Item {
                         height: styleGrid.cellHeight
                         Rectangle {
                             anchors.fill: parent
-                            anchors.margins: 6
-                            color: PixelTheme.paperBright
-                            border.color: appViewModel.selected.id === modelData.id
-                                ? PixelTheme.warning : PixelTheme.ink
-                            border.width: 2
+                            anchors.margins: 7
+                            color: PixelTheme.paper
+                            border.color: PixelTheme.ink
+                            border.width: appViewModel.selected.id === styleCard.modelData.id
+                                ? 3 * page.px : page.px
                             ColumnLayout {
                                 anchors.fill: parent
-                                anchors.margins: 8
-                                spacing: 7
+                                anchors.margins: 6
+                                spacing: 5
                                 Image {
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 130
+                                    Layout.preferredHeight: 132
                                     source: styleCard.modelData.imageUrl
+                                    sourceSize: Qt.size(440, 264)
                                     fillMode: Image.PreserveAspectCrop
                                     asynchronous: true
                                     smooth: false
+                                    mipmap: false
                                 }
-                                RowLayout {
+                                Rectangle {
                                     Layout.fillWidth: true
-                                    Text {
-                                        text: styleCard.modelData.title
-                                        color: PixelTheme.ink
-                                        font.family: PixelTheme.uiFont
-                                        font.pixelSize: PixelTheme.bodySize
-                                        font.bold: true
-                                    }
-                                    Item { Layout.fillWidth: true }
-                                    Text {
-                                        text: styleCard.modelData.count
-                                        color: PixelTheme.inkMuted
-                                        font.family: PixelTheme.monoFont
-                                        font.pixelSize: PixelTheme.smallSize
+                                    Layout.preferredHeight: 26
+                                    color: appViewModel.selected.id === styleCard.modelData.id
+                                        ? PixelTheme.ink : PixelTheme.paper
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 5
+                                        anchors.rightMargin: 5
+                                        PixelText {
+                                            text: styleCard.modelData.title
+                                            tone: appViewModel.selected.id === styleCard.modelData.id
+                                                ? "inverse" : "normal"
+                                            font.bold: true
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        PixelText {
+                                            text: styleCard.modelData.count
+                                            tone: appViewModel.selected.id === styleCard.modelData.id
+                                                ? "inverse" : "normal"
+                                            mono: true
+                                        }
                                     }
                                 }
-                                Text {
+                                PixelText {
                                     text: "笔触 // 色彩 // 材质"
-                                    color: PixelTheme.inkMuted
-                                    font.family: PixelTheme.monoFont
-                                    font.pixelSize: 10
+                                    mono: true
+                                    font.pixelSize: PixelTheme.microSize
                                 }
                             }
                             MouseArea {
@@ -118,7 +125,7 @@ Item {
         InspectorPanel {
             Layout.preferredWidth: PixelTheme.inspectorWidth
             Layout.fillHeight: true
-            contextLabel: "风格检查器"
+            contextLabel: "风格特征"
         }
     }
 }
