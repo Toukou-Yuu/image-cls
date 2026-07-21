@@ -58,3 +58,48 @@ def test_form_save_preserves_yaml_comments(project_root: Path, tmp_path: Path) -
     model.ui.reduced_motion = True
     assert config.save_model(model).saved
     assert config.runtime_path.read_text(encoding="utf-8").startswith("# USER COMMENT")
+
+
+def test_v1_config_migrates_roots_and_preserves_comments(
+    project_root: Path, tmp_path: Path
+) -> None:
+    config = repository(project_root, tmp_path)
+    source = (project_root / "config/default.yaml").read_text(encoding="utf-8")
+    watched = tmp_path / "old-library"
+    source = source.replace("schema_version: 2", "schema_version: 1")
+    source = source.replace(
+        "  watched_roots: []",
+        f"  # OLD ROOT COMMENT\n  watched_roots:\n    - '{watched}'",
+    )
+    source = source.replace("\ningestion:\n", "\nlegacy_ingestion_removed:\n", 1)
+    # v1 did not have ingestion; remove the renamed section through the next top-level key.
+    prefix, remainder = source.split("\nlegacy_ingestion_removed:\n", 1)
+    _discarded, suffix = remainder.split("\nqueue:\n", 1)
+    config.runtime_path.parent.mkdir(parents=True)
+    config.runtime_path.write_text(prefix + "\nqueue:\n" + suffix, encoding="utf-8")
+
+    migrated = config.reload()
+
+    assert migrated.schema_version == 2
+    assert migrated.paths.watched_roots[0].path == str(watched)
+    assert migrated.paths.watched_roots[0].recursive is True
+    text = config.runtime_path.read_text(encoding="utf-8")
+    assert "# OLD ROOT COMMENT" in text
+    assert "ingestion:" in text
+    assert config.runtime_path.with_suffix(".yaml.bak").exists()
+
+
+def test_failed_v1_migration_leaves_source_unchanged(project_root: Path, tmp_path: Path) -> None:
+    config = repository(project_root, tmp_path)
+    payload = "# KEEP ME\nschema_version: 1\npaths:\n  watched_roots: invalid\n"
+    config.runtime_path.parent.mkdir(parents=True)
+    config.runtime_path.write_text(payload, encoding="utf-8")
+
+    try:
+        config.reload()
+    except Exception:
+        pass
+    else:
+        raise AssertionError("invalid migration must fail")
+
+    assert config.runtime_path.read_text(encoding="utf-8") == payload

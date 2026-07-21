@@ -1,14 +1,27 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from uuid import UUID
+from pathlib import Path
+from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from image_index.domain.ingestion import (
+    ArtifactDescriptor,
+    CatalogItem,
+    CatalogSummary,
+    FileObservation,
+    ImageProbeResult,
+)
 from image_index.domain.jobs import HAPPY_PATH, JobSnapshot, JobState, utc_now
-from image_index.infrastructure.database.models import JobRow
+from image_index.infrastructure.database.models import (
+    ImageArtifactRow,
+    ImageLocationRow,
+    ImageRow,
+    JobRow,
+)
 
 
 def _aware(value: datetime | None) -> datetime | None:
@@ -114,7 +127,7 @@ class SqlAlchemyJobRepository:
             row.error_message = updated.error_message
             row.next_attempt_at = updated.next_attempt_at
             row.updated_at = updated.updated_at
-            if target == JobState.STABILIZING:
+            if target == JobState.PREPROCESSING:
                 row.attempt_count += 1
             session.flush()
             return _snapshot(row)
@@ -136,3 +149,269 @@ class SqlAlchemyJobRepository:
                 row.updated_at = utc_now()
                 recovered.append(_snapshot(row))
         return recovered
+
+    def count_by_state(self, task_types: tuple[str, ...]) -> dict[JobState, int]:
+        with self._session_factory() as session:
+            rows = session.execute(
+                select(JobRow.state, func.count(JobRow.id))
+                .where(JobRow.task_type.in_(task_types))
+                .group_by(JobRow.state)
+            ).all()
+            return {JobState(state): int(count) for state, count in rows}
+
+
+class SqlAlchemyCatalogRepository:
+    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+        self._session_factory = session_factory
+
+    def unchanged(self, observation: FileObservation) -> bool:
+        with self._session_factory() as session:
+            row = session.scalar(
+                select(ImageLocationRow).where(
+                    ImageLocationRow.absolute_path == str(observation.absolute_path)
+                )
+            )
+            return bool(
+                row is not None
+                and row.is_online
+                and row.byte_size == observation.byte_size
+                and row.modified_ns == observation.modified_ns
+            )
+
+    def restore_unchanged(self, observation: FileObservation) -> bool:
+        """Restore an offline location or apply a same-volume move without decoding again."""
+        with self._session_factory.begin() as session:
+            row = session.scalar(
+                select(ImageLocationRow).where(
+                    ImageLocationRow.root_id == observation.root_id,
+                    ImageLocationRow.file_identity == observation.file_identity,
+                    ImageLocationRow.byte_size == observation.byte_size,
+                    ImageLocationRow.modified_ns == observation.modified_ns,
+                )
+            )
+            if row is None:
+                row = session.scalar(
+                    select(ImageLocationRow).where(
+                        ImageLocationRow.absolute_path == str(observation.absolute_path),
+                        ImageLocationRow.byte_size == observation.byte_size,
+                        ImageLocationRow.modified_ns == observation.modified_ns,
+                    )
+                )
+            if row is None:
+                return False
+            row.root_path = str(observation.root_path)
+            row.root_id = observation.root_id
+            row.relative_path = observation.relative_path
+            row.absolute_path = str(observation.absolute_path)
+            row.file_identity = observation.file_identity
+            row.is_online = True
+            row.offline_since = None
+            row.last_seen_at = utc_now()
+            return True
+
+    def note_seen(self, observation: FileObservation, scan_started_at: datetime) -> None:
+        with self._session_factory.begin() as session:
+            session.execute(
+                update(ImageLocationRow)
+                .where(ImageLocationRow.absolute_path == str(observation.absolute_path))
+                .values(last_seen_at=scan_started_at)
+            )
+
+    def mark_not_seen(self, root_id: str, scan_started_at: datetime) -> None:
+        with self._session_factory.begin() as session:
+            session.execute(
+                update(ImageLocationRow)
+                .where(
+                    ImageLocationRow.root_id == root_id,
+                    ImageLocationRow.is_online.is_(True),
+                    ImageLocationRow.last_seen_at < scan_started_at,
+                )
+                .values(is_online=False, offline_since=utc_now())
+            )
+
+    def artifacts_for(
+        self, observation: FileObservation, cache_version: str
+    ) -> tuple[ArtifactDescriptor, ...]:
+        with self._session_factory() as session:
+            rows = session.scalars(
+                select(ImageArtifactRow)
+                .join(ImageLocationRow, ImageLocationRow.image_id == ImageArtifactRow.image_id)
+                .where(
+                    ImageLocationRow.absolute_path == str(observation.absolute_path),
+                    ImageArtifactRow.cache_version == cache_version,
+                )
+            ).all()
+            return tuple(
+                ArtifactDescriptor(
+                    kind=row.kind,
+                    variant=row.variant,
+                    cache_version=row.cache_version,
+                    relative_path=row.relative_path,
+                    width=row.width,
+                    height=row.height,
+                    byte_size=row.byte_size,
+                    content_hash=row.content_hash,
+                )
+                for row in rows
+            )
+
+    def upsert_ingested(
+        self,
+        observation: FileObservation,
+        result: ImageProbeResult,
+    ) -> str:
+        now = utc_now()
+        with self._session_factory.begin() as session:
+            image = session.scalar(
+                select(ImageRow).where(ImageRow.fingerprint == result.content_hash)
+            )
+            if image is None:
+                image = ImageRow(
+                    id=str(uuid4()),
+                    fingerprint=result.content_hash,
+                    quick_fingerprint=result.quick_fingerprint,
+                    content_hash=result.content_hash,
+                    preprocess_version=(
+                        result.artifacts[0].cache_version if result.artifacts else None
+                    ),
+                    media_type=result.media_type,
+                    width=result.width,
+                    height=result.height,
+                    frame_count=result.frame_count,
+                    byte_size=observation.byte_size,
+                )
+                session.add(image)
+                session.flush()
+            else:
+                image.quick_fingerprint = result.quick_fingerprint
+                image.content_hash = result.content_hash
+                image.media_type = result.media_type
+                image.width = result.width
+                image.height = result.height
+                image.frame_count = result.frame_count
+                image.byte_size = observation.byte_size
+                image.updated_at = now
+
+            location = session.scalar(
+                select(ImageLocationRow).where(
+                    ImageLocationRow.absolute_path == str(observation.absolute_path)
+                )
+            )
+            if location is None:
+                location = ImageLocationRow(
+                    id=str(uuid4()),
+                    image_id=image.id,
+                    root_path=str(observation.root_path),
+                    root_id=observation.root_id,
+                    relative_path=observation.relative_path,
+                    absolute_path=str(observation.absolute_path),
+                )
+                session.add(location)
+            location.image_id = image.id
+            location.root_path = str(observation.root_path)
+            location.root_id = observation.root_id
+            location.relative_path = observation.relative_path
+            location.byte_size = observation.byte_size
+            location.modified_ns = observation.modified_ns
+            location.file_identity = observation.file_identity
+            location.is_online = True
+            location.offline_since = None
+            location.last_seen_at = now
+
+            for descriptor in result.artifacts:
+                session.execute(
+                    delete(ImageArtifactRow).where(
+                        ImageArtifactRow.image_id == image.id,
+                        ImageArtifactRow.kind == descriptor.kind,
+                        ImageArtifactRow.variant == descriptor.variant,
+                        ImageArtifactRow.cache_version == descriptor.cache_version,
+                    )
+                )
+                session.add(
+                    ImageArtifactRow(
+                        id=str(uuid4()),
+                        image_id=image.id,
+                        kind=descriptor.kind,
+                        variant=descriptor.variant,
+                        cache_version=descriptor.cache_version,
+                        relative_path=descriptor.relative_path,
+                        width=descriptor.width,
+                        height=descriptor.height,
+                        byte_size=descriptor.byte_size,
+                        content_hash=descriptor.content_hash,
+                    )
+                )
+            session.flush()
+            return image.id
+
+    def mark_offline(self, root_id: str, absolute_path: Path) -> None:
+        with self._session_factory.begin() as session:
+            session.execute(
+                update(ImageLocationRow)
+                .where(
+                    ImageLocationRow.root_id == root_id,
+                    ImageLocationRow.absolute_path == str(absolute_path),
+                )
+                .values(is_online=False, offline_since=utc_now())
+            )
+
+    def mark_root_offline(self, root_id: str) -> None:
+        with self._session_factory.begin() as session:
+            session.execute(
+                update(ImageLocationRow)
+                .where(ImageLocationRow.root_id == root_id)
+                .values(is_online=False, offline_since=utc_now())
+            )
+
+    def list_catalog(self, limit: int = 256, offset: int = 0) -> list[CatalogItem]:
+        with self._session_factory() as session:
+            rows = session.execute(
+                select(ImageRow, ImageLocationRow, ImageArtifactRow)
+                .join(ImageLocationRow, ImageLocationRow.image_id == ImageRow.id)
+                .outerjoin(
+                    ImageArtifactRow,
+                    (ImageArtifactRow.image_id == ImageRow.id)
+                    & (ImageArtifactRow.kind == "thumbnail")
+                    & (ImageArtifactRow.variant == "256"),
+                )
+                .where(ImageLocationRow.is_online.is_(True))
+                .order_by(
+                    ImageLocationRow.last_seen_at.asc(),
+                    ImageLocationRow.absolute_path.asc(),
+                )
+                .offset(offset)
+                .limit(limit)
+            ).all()
+            return [
+                CatalogItem(
+                    location_id=location.id,
+                    image_id=image.id,
+                    title=Path(location.absolute_path).name,
+                    absolute_path=location.absolute_path,
+                    thumbnail_url=(f"image://thumb/{artifact.relative_path}" if artifact else ""),
+                    media_type=image.media_type,
+                    width=image.width or 0,
+                    height=image.height or 0,
+                    byte_size=image.byte_size,
+                    is_online=location.is_online,
+                )
+                for image, location, artifact in rows
+            ]
+
+    def summary(self) -> CatalogSummary:
+        with self._session_factory() as session:
+            online_locations = session.scalar(
+                select(func.count(ImageLocationRow.id)).where(ImageLocationRow.is_online.is_(True))
+            )
+            unique_images = session.scalar(
+                select(func.count(func.distinct(ImageLocationRow.image_id))).where(
+                    ImageLocationRow.is_online.is_(True)
+                )
+            )
+            location_count = int(online_locations or 0)
+            image_count = int(unique_images or 0)
+            return CatalogSummary(
+                online_locations=location_count,
+                unique_images=image_count,
+                duplicate_locations=max(0, location_count - image_count),
+            )

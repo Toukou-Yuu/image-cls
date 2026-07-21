@@ -32,6 +32,12 @@ HAPPY_PATH: tuple[JobState, ...] = (
     JobState.CLASSIFIED,
     JobState.COMPLETED,
 )
+INGEST_PATH: tuple[JobState, ...] = (
+    JobState.DISCOVERED,
+    JobState.STABILIZING,
+    JobState.PREPROCESSING,
+    JobState.COMPLETED,
+)
 
 _NEXT_HAPPY = dict(pairwise(HAPPY_PATH))
 ALLOWED_TRANSITIONS: dict[JobState, frozenset[JobState]] = {
@@ -59,6 +65,26 @@ ALLOWED_TRANSITIONS.update(
         JobState.CANCELLED: frozenset(),
     }
 )
+
+
+def allowed_transitions(task_type: str, state: JobState) -> frozenset[JobState]:
+    if task_type not in {"ingest", "artifact_repair"}:
+        return ALLOWED_TRANSITIONS.get(state, frozenset())
+    next_states = dict(pairwise(INGEST_PATH))
+    if state in next_states:
+        return frozenset(
+            {
+                next_states[state],
+                JobState.RETRY_PENDING,
+                JobState.FAILED,
+                JobState.CANCELLED,
+            }
+        )
+    if state is JobState.RETRY_PENDING:
+        return frozenset({JobState.STABILIZING, JobState.FAILED, JobState.CANCELLED})
+    if state is JobState.FAILED:
+        return frozenset({JobState.RETRY_PENDING})
+    return frozenset()
 
 
 class InvalidJobTransition(ValueError):
@@ -104,7 +130,7 @@ class JobSnapshot:
         error_message: str | None = None,
         retry_delay: int | None = None,
     ) -> JobSnapshot:
-        if target not in ALLOWED_TRANSITIONS[self.state]:
+        if target not in allowed_transitions(self.task_type, self.state):
             raise InvalidJobTransition(f"Illegal job transition: {self.state} -> {target}")
         next_progress = self.progress if progress is None else max(0.0, min(progress, 1.0))
         return replace(

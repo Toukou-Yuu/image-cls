@@ -6,6 +6,10 @@ from multiprocessing.queues import Queue
 from typing import Any
 
 from image_index.application.worker_protocol import (
+    PreprocessFailure,
+    PreprocessRequest,
+    PreprocessResult,
+    PreprocessStarted,
     WorkControl,
     WorkFailure,
     WorkProgress,
@@ -13,6 +17,7 @@ from image_index.application.worker_protocol import (
     WorkResult,
 )
 from image_index.domain.jobs import HAPPY_PATH, JobState
+from image_index.infrastructure.filesystem.preprocessing import PreprocessError, preprocess_image
 
 
 def _cancelled(control_queue: Queue[Any], job_id: str) -> bool:
@@ -36,6 +41,24 @@ def fake_worker_main(
         request = request_queue.get()
         if request is None:
             return
+        if isinstance(request, PreprocessRequest):
+            event_queue.put(PreprocessStarted(request.job_id))
+            try:
+                result = preprocess_image(request.observation.absolute_path, request.options)
+            except PreprocessError as error:
+                event_queue.put(
+                    PreprocessFailure(
+                        request.job_id,
+                        error.error_type,
+                        str(error),
+                        error.retryable,
+                    )
+                )
+            except OSError as error:
+                event_queue.put(PreprocessFailure(request.job_id, "FILE_IO", str(error), True))
+            else:
+                event_queue.put(PreprocessResult(request.job_id, request.observation, result))
+            continue
         if not isinstance(request, WorkRequest):
             continue
         for index, state in enumerate(HAPPY_PATH[1:], start=1):

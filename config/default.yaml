@@ -1,4 +1,4 @@
-schema_version: 1
+schema_version: 2
 
 app:
   locale: zh_CN
@@ -23,6 +23,8 @@ ui:
   respect_os_reduced_motion: true
   sound_enabled: false
   preview_mode: original
+  content_gallery_density: comfortable
+  catalog_page_size: 256
   metrics_refresh_ms: 1000
 
 preprocessing:
@@ -30,6 +32,22 @@ preprocessing:
   jpeg_quality: 88
   animated_frame_limit: 12
   long_image_slice_ratio: 3.0
+  long_image_max_slices: 12
+  long_image_slice_overlap: 0.1
+  max_pixels: 120000000
+  allocation_limit_mb: 512
+  decode_timeout_seconds: 30
+  thumbnail_edges: [256, 768]
+  cache_version: thumb-v1
+
+ingestion:
+  stability_window_seconds: 5.0
+  poll_interval_seconds: 2.0
+  max_stability_wait_seconds: 900.0
+  reconciliation_interval_seconds: 300.0
+  temporary_extensions: [.part, .crdownload, .tmp, .download, .partial]
+  allowed_extensions: [.jpg, .jpeg, .png, .webp, .gif]
+  quick_hash_sample_bytes: 1048576
 
 queue:
   capacity: 256

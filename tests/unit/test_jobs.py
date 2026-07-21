@@ -39,3 +39,13 @@ def test_retry_delay_uses_last_value_after_schedule_is_exhausted() -> None:
     assert retry_delay_seconds(1, delays) == 1
     assert retry_delay_seconds(2, delays) == 5
     assert retry_delay_seconds(9, delays) == 30
+
+
+def test_ingest_pipeline_skips_provider_states() -> None:
+    job = JobSnapshot(idempotency_key="ingest", task_type="ingest")
+    job = job.transition(JobState.STABILIZING)
+    job = job.transition(JobState.PREPROCESSING)
+    completed = job.transition(JobState.COMPLETED)
+    assert completed.state is JobState.COMPLETED
+    with pytest.raises(InvalidJobTransition):
+        job.transition(JobState.ANNOTATING)

@@ -8,6 +8,7 @@ from image_index.application.worker_protocol import (
     WorkProgress,
     WorkRequest,
     WorkResult,
+    WorkSubmissionStatus,
 )
 from image_index.domain.jobs import (
     JobSnapshot,
@@ -46,7 +47,15 @@ class JobService:
             if stored.state == JobState.FAILED:
                 stored = self.repository.transition(str(stored.id), JobState.RETRY_PENDING)
             stored = self.repository.transition(str(stored.id), JobState.STABILIZING, progress=0.02)
-        self.worker.submit(WorkRequest(job_id=str(stored.id), scenario=scenario))
+        submission = self.worker.submit(WorkRequest(job_id=str(stored.id), scenario=scenario))
+        if submission is WorkSubmissionStatus.BACKPRESSURE:
+            stored = self.repository.transition(
+                str(stored.id),
+                JobState.RETRY_PENDING,
+                error_type="QUEUE_BACKPRESSURE",
+                error_message="Worker 队列已满，任务将自动重试",
+                retry_delay=self.retry_delays[0],
+            )
         return stored
 
     def cancel(self, job_id: str) -> None:
@@ -61,7 +70,15 @@ class JobService:
         if current.state == JobState.FAILED:
             self.repository.transition(job_id, JobState.RETRY_PENDING)
         restarted = self.repository.transition(job_id, JobState.STABILIZING, progress=0.02)
-        self.worker.submit(WorkRequest(job_id=job_id, scenario="success"))
+        submission = self.worker.submit(WorkRequest(job_id=job_id, scenario="success"))
+        if submission is WorkSubmissionStatus.BACKPRESSURE:
+            return self.repository.transition(
+                job_id,
+                JobState.RETRY_PENDING,
+                error_type="QUEUE_BACKPRESSURE",
+                error_message="Worker 队列已满，任务将自动重试",
+                retry_delay=self.retry_delays[0],
+            )
         return restarted
 
     def handle_worker_event(self, event: object) -> JobSnapshot | None:

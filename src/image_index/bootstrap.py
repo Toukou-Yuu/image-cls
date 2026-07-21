@@ -7,19 +7,24 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QUrl
-from PySide6.QtGui import QFont, QFontDatabase, QFontInfo, QGuiApplication
+from PySide6.QtGui import QFont, QFontDatabase, QFontInfo
 from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtWidgets import QApplication
 
-from image_index.application.services import JobService
+from image_index.application.services import IngestionService, JobService
 from image_index.infrastructure.config import ConfigFileRepository, ConfigLoadError
 from image_index.infrastructure.database import (
     DatabaseStartupError,
+    SqlAlchemyCatalogRepository,
     SqlAlchemyJobRepository,
     initialize_database,
 )
+from image_index.infrastructure.filesystem import AtomicArtifactStore, RootWatcherService
 from image_index.infrastructure.logging_setup import configure_logging
 from image_index.infrastructure.metrics import LocalSystemMetrics
+from image_index.ui.directory_picker import QtDirectoryPicker
 from image_index.ui.mock_image_provider import MockImageProvider
+from image_index.ui.thumbnail_provider import CachedThumbnailProvider
 from image_index.ui.viewmodel import AppViewModel
 from image_index.worker.gateway import SpawnWorkerGateway
 
@@ -110,7 +115,7 @@ def main() -> int:
     )
     metrics = LocalSystemMetrics()
 
-    app = QGuiApplication(sys.argv)
+    app = QApplication(sys.argv)
     QCoreApplication.setOrganizationName("IMAGE INDEX")
     QCoreApplication.setApplicationName("IMAGE//INDEX")
     font_ready, font_diagnostic = _load_fonts(root)
@@ -118,6 +123,18 @@ def main() -> int:
         logger.error("Pixel font validation failed: %s", font_diagnostic)
     engine = QQmlApplicationEngine()
     engine.addImageProvider("mock", MockImageProvider())
+    cache_dir = resolve_project_path(root, config.paths.cache_dir)
+    engine.addImageProvider("thumb", CachedThumbnailProvider(cache_dir))
+    catalog_repository = SqlAlchemyCatalogRepository(database.session_factory)
+    ingestion_service = IngestionService(
+        config=config,
+        watcher=RootWatcherService(capacity=config.queue.capacity),
+        catalog_repository=catalog_repository,
+        job_repository=job_repository,
+        worker=worker,
+        artifact_store=AtomicArtifactStore(cache_dir),
+        cache_dir=cache_dir,
+    )
     view_model = AppViewModel(
         config_repository=config_repository,
         job_repository=job_repository,
@@ -126,6 +143,8 @@ def main() -> int:
         metrics=metrics,
         config_path=root / "user-data/config.yaml",
         font_diagnostic=font_diagnostic,
+        ingestion_service=ingestion_service,
+        directory_picker=QtDirectoryPicker(),
     )
     engine.rootContext().setContextProperty("appViewModel", view_model)
     qml_path = root / "src/image_index/ui/qml/Main.qml"

@@ -3,8 +3,10 @@ from __future__ import annotations
 import logging
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
+from uuid import uuid4
 
+from pydantic import ValidationError
 from PySide6.QtCore import (
     Property,
     QFileSystemWatcher,
@@ -14,14 +16,15 @@ from PySide6.QtCore import (
     Slot,
 )
 
-from image_index.application.config import AppConfig
+from image_index.application.config import AppConfig, WatchedRootConfig
 from image_index.application.ports import (
     ConfigRepository,
+    DirectoryPicker,
     JobRepository,
     SystemMetrics,
     WorkerGateway,
 )
-from image_index.application.services import JobService
+from image_index.application.services import IngestionService, JobService
 from image_index.domain.jobs import JobSnapshot, JobState
 from image_index.domain.models import SystemStatus
 from image_index.infrastructure.config import ConfigLoadError
@@ -86,6 +89,9 @@ class AppViewModel(QObject):
     configChanged = Signal()
     configIssuesChanged = Signal()
     toastChanged = Signal()
+    catalogChanged = Signal()
+    watchRootsChanged = Signal()
+    ingestionStatusChanged = Signal()
 
     def __init__(
         self,
@@ -97,6 +103,8 @@ class AppViewModel(QObject):
         metrics: SystemMetrics,
         config_path: Path,
         font_diagnostic: str = "",
+        ingestion_service: IngestionService | None = None,
+        directory_picker: DirectoryPicker | None = None,
     ) -> None:
         super().__init__()
         self._config_repository = config_repository
@@ -105,6 +113,8 @@ class AppViewModel(QObject):
         self._worker = worker
         self._config_path = config_path
         self._font_diagnostic = font_diagnostic
+        self._ingestion_service = ingestion_service
+        self._directory_picker = directory_picker
         self._config = config_repository.current
         self._current_page = 0
         self._selected: dict[str, Any] = {}
@@ -118,9 +128,29 @@ class AppViewModel(QObject):
             "remotePaused": self._config.providers.pause_all_remote,
         }
         self._issues: list[dict[str, str]] = []
-        self._toast = "系统已就绪 / DEMO MODE"
+        self._toast = (
+            "本地图库已就绪 / READ ONLY"
+            if self._config.paths.watched_roots
+            else "系统已就绪 / DEMO MODE"
+        )
         self._gallery_records = self._build_gallery_records()
         self._gallery_model = GalleryListModel(self._gallery_records)
+        self._catalog_records: list[dict[str, Any]] = []
+        self._catalog_query = ""
+        self._catalog_target_count = self._config.ui.catalog_page_size
+        self._ingestion_status_cache: dict[str, Any] = {
+            "roots": 0,
+            "onlineRoots": 0,
+            "discovered": 0,
+            "stabilizing": 0,
+            "preprocessing": 0,
+            "retryPending": 0,
+            "completed": 0,
+            "failed": 0,
+            "readyLocations": 0,
+            "uniqueImages": 0,
+            "duplicateLocations": 0,
+        }
         self._content_groups = self._build_content_groups()
         self._style_cards = self._build_style_cards()
         self._cluster_cards = self._build_cluster_cards()
@@ -143,6 +173,9 @@ class AppViewModel(QObject):
         )
         self._metrics_monitor.start()
         self._refresh_jobs()
+        if self._ingestion_service is not None:
+            self._ingestion_service.start()
+            self._refresh_catalog()
 
     def _build_gallery_records(self) -> list[dict[str, Any]]:
         themes = ["雨夜街景", "群像与舞台", "远山与湖面", "平面构成", "室内光影", "机械细节"]
@@ -219,6 +252,7 @@ class AppViewModel(QObject):
         ]
 
     def _select_record(self, record: dict[str, Any]) -> None:
+        local_path = record.get("absolutePath")
         self._selected = {
             "id": record["id"],
             "title": record["title"],
@@ -226,7 +260,7 @@ class AppViewModel(QObject):
             "imageUrl": record["imageUrl"],
             "tags": record.get("tags", [record["group"], "模拟数据"]),
             "similarity": record.get("similarity", 0.88),
-            "source": "DEMO DATA / NO FILE IO",
+            "source": local_path or "DEMO DATA / NO FILE IO",
         }
 
     @Property(int, notify=currentPageChanged)
@@ -237,9 +271,52 @@ class AppViewModel(QObject):
     def galleryModel(self) -> QObject:
         return self._gallery_model
 
-    @Property(list, constant=True)
+    @Property(list, notify=catalogChanged)
     def contentGroups(self) -> list[dict[str, Any]]:
+        if self._config.paths.watched_roots:
+            return [
+                {
+                    "id": "waiting-analysis",
+                    "title": "等待内容分析",
+                    "count": self._ingestion_status_cache["readyLocations"],
+                    "items": self._catalog_records,
+                }
+            ]
         return self._content_groups
+
+    @Property(str, notify=catalogChanged)
+    def catalogMode(self) -> str:
+        return "catalog" if self._config.paths.watched_roots else "demo"
+
+    @Property(list, notify=watchRootsChanged)
+    def watchRoots(self) -> list[dict[str, Any]]:
+        statuses = (
+            self._ingestion_service.root_statuses() if self._ingestion_service is not None else {}
+        )
+        return [
+            {
+                "id": root.id,
+                "path": root.path,
+                "enabled": root.enabled,
+                "recursive": root.recursive,
+                "followLinks": root.follow_links,
+                "status": (
+                    statuses[root.id].mode.value.upper()
+                    if root.id in statuses
+                    else ("ACTIVE" if root.enabled else "PAUSED")
+                ),
+                "statusMessage": statuses[root.id].message if root.id in statuses else "",
+            }
+            for root in self._config.paths.watched_roots
+        ]
+
+    @Property(dict, notify=ingestionStatusChanged)
+    def ingestionStatus(self) -> dict[str, Any]:
+        return self._ingestion_status_cache
+
+    @Property(str, notify=configChanged)
+    def galleryDensity(self) -> str:
+        return self._config.ui.content_gallery_density
 
     @Property(list, constant=True)
     def styleCards(self) -> list[dict[str, Any]]:
@@ -328,6 +405,8 @@ class AppViewModel(QObject):
     def selectMockItem(self, item_id: str) -> None:
         selected_id = item_id
         record = next((item for item in self._gallery_records if item["id"] == item_id), None)
+        if record is None:
+            record = next((item for item in self._catalog_records if item["id"] == item_id), None)
         if record is None and item_id.startswith("style-"):
             index = int(item_id.split("-")[1])
             record = self._gallery_records[index]
@@ -474,14 +553,118 @@ class AppViewModel(QObject):
         return True
 
     def _apply_config(self, updated: AppConfig) -> None:
+        roots_changed = [root.id for root in self._config.paths.watched_roots] != [
+            root.id for root in updated.paths.watched_roots
+        ]
         self._config = updated
+        if roots_changed:
+            self._catalog_target_count = updated.ui.catalog_page_size
+            self._catalog_records = []
+            if self._ingestion_service is None:
+                self._gallery_model.sync_records(
+                    [] if updated.paths.watched_roots else self._gallery_records
+                )
         self._status["remotePaused"] = updated.providers.pause_all_remote
         self._metrics_monitor.set_context(
             queue_depth=len(self._review_items),
             remote_paused=updated.providers.pause_all_remote,
         )
         self.configChanged.emit()
+        self.watchRootsChanged.emit()
+        if self._ingestion_service is not None:
+            self._ingestion_service.update_config(updated)
+            self._refresh_catalog()
+        else:
+            self.catalogChanged.emit()
         self.statusChanged.emit()
+
+    @Slot()
+    def chooseWatchRoot(self) -> None:
+        if self._directory_picker is None:
+            self._set_toast("目录选择器不可用")
+            return
+        selected = self._directory_picker.choose()
+        if selected is None:
+            return
+        updated = self._config.model_copy(deep=True)
+        updated.paths.watched_roots.append(
+            WatchedRootConfig(
+                id=str(uuid4()),
+                path=selected,
+                enabled=True,
+                recursive=True,
+                follow_links=False,
+            )
+        )
+        try:
+            validated = AppConfig.model_validate(updated.model_dump(mode="python"))
+        except ValidationError as error:
+            self._set_toast(error.errors()[0]["msg"])
+            return
+        result = self._config_repository.save_model(validated)
+        if result.saved:
+            self._apply_config(validated)
+            self._set_toast("已添加图库目录并开始扫描")
+
+    @Slot(str, bool)
+    def setWatchRootEnabled(self, root_id: str, enabled: bool) -> None:
+        updated = self._config.model_copy(deep=True)
+        for root in updated.paths.watched_roots:
+            if root.id == root_id:
+                root.enabled = enabled
+                break
+        result = self._config_repository.save_model(updated)
+        if result.saved:
+            self._apply_config(updated)
+            self._set_toast("监听已恢复" if enabled else "监听已暂停")
+
+    @Slot(str)
+    def removeWatchRoot(self, root_id: str) -> None:
+        updated = self._config.model_copy(deep=True)
+        updated.paths.watched_roots = [
+            root for root in updated.paths.watched_roots if root.id != root_id
+        ]
+        result = self._config_repository.save_model(updated)
+        if result.saved:
+            self._apply_config(updated)
+            self._set_toast("已停止监听；原图和历史记录未删除")
+
+    @Slot(str)
+    def rescanWatchRoot(self, root_id: str) -> None:
+        if self._ingestion_service is not None:
+            self._ingestion_service.rescan(root_id)
+            self._set_toast("已请求重新扫描")
+
+    @Slot(str)
+    def setCatalogQuery(self, query: str) -> None:
+        normalized = query.strip().casefold()
+        if normalized == self._catalog_query:
+            return
+        self._catalog_query = normalized
+        self._sync_catalog_model()
+
+    @Slot(str)
+    def setGalleryDensity(self, density: str) -> None:
+        if density not in {"compact", "comfortable"}:
+            return
+        if density == self._config.ui.content_gallery_density:
+            return
+        updated = self._config.model_copy(deep=True)
+        updated.ui.content_gallery_density = cast(Literal["compact", "comfortable"], density)
+        result = self._config_repository.save_model(updated)
+        if result.saved:
+            self._apply_config(updated)
+
+    @Slot()
+    def loadNextCatalogPage(self) -> None:
+        total = int(self._ingestion_status_cache["readyLocations"])
+        if self._catalog_target_count >= total:
+            return
+        self._catalog_target_count = min(
+            total,
+            self._catalog_target_count + self._config.ui.catalog_page_size,
+        )
+        self._refresh_catalog()
 
     @Slot(str)
     def _on_config_file_changed(self, _path: str) -> None:
@@ -499,10 +682,20 @@ class AppViewModel(QObject):
             self.statusChanged.emit()
 
     def _drain_worker(self) -> None:
+        changed = False
+        if self._ingestion_service is not None:
+            changed = self._ingestion_service.tick()
         if self._worker.drain(self._handle_worker_event):
             self._refresh_jobs()
+            changed = True
+        if changed and self._ingestion_service is not None:
+            self._refresh_catalog()
 
     def _handle_worker_event(self, event: object) -> None:
+        if self._ingestion_service is not None and self._ingestion_service.handle_worker_event(
+            event
+        ):
+            return
         try:
             job = self._job_service.handle_worker_event(event)
         except (KeyError, ValueError):
@@ -546,8 +739,62 @@ class AppViewModel(QObject):
         self._toast = message
         self.toastChanged.emit()
 
+    def _refresh_catalog(self) -> None:
+        if self._ingestion_service is None:
+            return
+        status = self._ingestion_service.status()
+        self._ingestion_status_cache = {
+            "roots": status.roots,
+            "onlineRoots": status.online_roots,
+            "discovered": status.discovered,
+            "stabilizing": status.stabilizing,
+            "preprocessing": status.preprocessing,
+            "retryPending": status.retry_pending,
+            "completed": status.completed,
+            "failed": status.failed,
+            "readyLocations": status.ready_locations,
+            "uniqueImages": status.unique_images,
+            "duplicateLocations": status.duplicate_locations,
+        }
+        if not self._config.paths.watched_roots:
+            self._catalog_records = []
+            self._gallery_model.sync_records(self._gallery_records)
+            self.catalogChanged.emit()
+            self.ingestionStatusChanged.emit()
+            return
+        items = self._ingestion_service.catalog(limit=self._catalog_target_count)
+        self._catalog_records = [
+            {
+                "id": item.location_id,
+                "imageId": item.image_id,
+                "title": item.title,
+                "subtitle": "等待内容分析",
+                "imageUrl": item.thumbnail_url,
+                "group": "等待内容分析",
+                "similarity": 0.0,
+                "tags": [item.media_type, f"{item.width}x{item.height}"],
+                "absolutePath": item.absolute_path,
+            }
+            for item in items
+        ]
+        self._sync_catalog_model()
+        self.catalogChanged.emit()
+        self.ingestionStatusChanged.emit()
+
+    def _sync_catalog_model(self) -> None:
+        records = self._catalog_records
+        if self._catalog_query:
+            records = [
+                record
+                for record in records
+                if self._catalog_query in str(record["title"]).casefold()
+            ]
+        self._gallery_model.sync_records(records)
+
     @Slot()
     def shutdown(self) -> None:
         self._worker_timer.stop()
         self._metrics_monitor.stop()
+        if self._ingestion_service is not None:
+            self._ingestion_service.shutdown()
         self._worker.shutdown()

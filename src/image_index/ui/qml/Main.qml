@@ -305,8 +305,14 @@ ApplicationWindow {
                             Column {
                                 anchors.centerIn: parent
                                 spacing: 4
-                                PixelText { text: "PHASE 0"; mono: true; font.bold: true }
-                                PixelText { text: "DEMO / READ ONLY"; mono: true; font.pixelSize: PixelTheme.microSize }
+                                PixelText { text: "PHASE 1A"; mono: true; font.bold: true }
+                                PixelText {
+                                    text: appViewModel.catalogMode === "catalog"
+                                        ? "LOCAL CATALOG / READ ONLY"
+                                        : "DEMO / READ ONLY"
+                                    mono: true
+                                    font.pixelSize: PixelTheme.microSize
+                                }
                             }
                         }
                     }

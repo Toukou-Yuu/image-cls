@@ -31,6 +31,9 @@ class ImageRow(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     fingerprint: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    quick_fingerprint: Mapped[str | None] = mapped_column(String(128), index=True)
+    content_hash: Mapped[str | None] = mapped_column(String(128), index=True)
+    preprocess_version: Mapped[str | None] = mapped_column(String(128))
     media_type: Mapped[str] = mapped_column(String(128), nullable=False)
     width: Mapped[int | None] = mapped_column(Integer)
     height: Mapped[int | None] = mapped_column(Integer)
@@ -49,9 +52,40 @@ class ImageLocationRow(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     image_id: Mapped[str] = mapped_column(ForeignKey("images.id", ondelete="CASCADE"), index=True)
     root_path: Mapped[str] = mapped_column(Text, nullable=False)
+    root_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    relative_path: Mapped[str | None] = mapped_column(Text)
     absolute_path: Mapped[str] = mapped_column(Text, nullable=False)
+    byte_size: Mapped[int | None] = mapped_column(Integer)
+    modified_ns: Mapped[int | None] = mapped_column(Integer)
+    file_identity: Mapped[str | None] = mapped_column(String(128), index=True)
     is_online: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    offline_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class ImageArtifactRow(Base):
+    __tablename__ = "image_artifacts"
+    __table_args__ = (
+        UniqueConstraint(
+            "image_id",
+            "kind",
+            "variant",
+            "cache_version",
+            name="uq_image_artifact_version",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    image_id: Mapped[str] = mapped_column(ForeignKey("images.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(64), nullable=False)
+    variant: Mapped[str] = mapped_column(String(64), nullable=False)
+    cache_version: Mapped[str] = mapped_column(String(128), nullable=False)
+    relative_path: Mapped[str] = mapped_column(Text, nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
 class JobRow(Base):

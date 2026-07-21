@@ -8,5 +8,10 @@ class LocalReadOnlyImageSource:
         with path.open("rb") as handle:
             return handle.read()
 
+    def read_range(self, path: Path, offset: int, length: int) -> bytes:
+        with path.open("rb") as handle:
+            handle.seek(max(0, offset))
+            return handle.read(max(0, length))
+
     def stat_size(self, path: Path) -> int:
         return path.stat().st_size

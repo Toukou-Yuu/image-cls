@@ -61,3 +61,31 @@ class GalleryListModel(QAbstractListModel):
 
     def roleNames(self) -> dict[int, QByteArray]:
         return self._ROLE_NAMES
+
+    def replace_records(self, records: list[dict[str, Any]]) -> None:
+        self.beginResetModel()
+        self._records = records
+        self.endResetModel()
+
+    def sync_records(self, records: list[dict[str, Any]]) -> None:
+        old_ids = [str(record["id"]) for record in self._records]
+        new_ids = [str(record["id"]) for record in records]
+        if old_ids == new_ids:
+            self._records = records
+            if records:
+                self.dataChanged.emit(
+                    self.index(0, 0),
+                    self.index(len(records) - 1, 0),
+                    list(self._ROLE_NAMES),
+                )
+            return
+        if len(new_ids) >= len(old_ids) and new_ids[: len(old_ids)] == old_ids:
+            first = len(old_ids)
+            last = len(new_ids) - 1
+            self._records = records[:first]
+            if first <= last:
+                self.beginInsertRows(_INVALID_INDEX, first, last)
+                self._records.extend(records[first:])
+                self.endInsertRows()
+            return
+        self.replace_records(records)

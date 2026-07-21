@@ -7,6 +7,7 @@ import "../components"
 Item {
     id: page
     property int activeTab: 0
+    property string pendingRemoveRootId: ""
     readonly property real px: PixelTheme.hairline(Screen.devicePixelRatio)
 
     function refreshFields() {
@@ -73,6 +74,104 @@ Item {
                     }
                     PixelCheckBox { id: reducedCheck; text: "减少动态效果 [立即]" }
                     PixelCheckBox { id: remoteCheck; text: "暂停全部远程请求 [立即]" }
+
+                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 2 * page.px; color: PixelTheme.ink }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        PixelText { text: "图库目录"; font.pixelSize: PixelTheme.titleSize; font.bold: true }
+                        Item { Layout.fillWidth: true }
+                        PixelText {
+                            text: "ROOTS " + appViewModel.ingestionStatus.onlineRoots
+                                + "/" + appViewModel.ingestionStatus.roots
+                                + "  FILES " + appViewModel.ingestionStatus.discovered
+                                + "  READY " + appViewModel.ingestionStatus.readyLocations
+                                + "  QUEUE " + appViewModel.ingestionStatus.retryPending
+                                + "  PREP " + appViewModel.ingestionStatus.preprocessing
+                            mono: true
+                            font.pixelSize: PixelTheme.microSize
+                        }
+                        PixelButton {
+                            objectName: "addWatchRootButton"
+                            text: "添加目录"
+                            iconName: "folder"
+                            onClicked: appViewModel.chooseWatchRoot()
+                        }
+                    }
+                    PixelText {
+                        text: "添加后立即递归扫描；暂停或移除不会修改、移动或删除原始图片。"
+                    }
+                    Repeater {
+                        model: appViewModel.watchRoots
+                        delegate: Rectangle {
+                            id: rootRow
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: rootRow.modelData.statusMessage.length > 0 ? 72 : 58
+                            color: PixelTheme.paper
+                            border.color: PixelTheme.ink
+                            border.width: page.px
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.margins: 7
+                                spacing: 8
+                                PixelCheckBox {
+                                    checked: rootRow.modelData.enabled
+                                    text: checked ? "监听" : "暂停"
+                                    onToggled: appViewModel.setWatchRootEnabled(
+                                        rootRow.modelData.id, checked
+                                    )
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    PixelText {
+                                        Layout.fillWidth: true
+                                        text: rootRow.modelData.path
+                                        mono: true
+                                        elide: Text.ElideMiddle
+                                    }
+                                    PixelText {
+                                        text: rootRow.modelData.status
+                                            + " // RECURSIVE // NO LINKS"
+                                        mono: true
+                                        font.pixelSize: PixelTheme.microSize
+                                    }
+                                    PixelText {
+                                        visible: rootRow.modelData.statusMessage.length > 0
+                                        text: rootRow.modelData.statusMessage
+                                        mono: true
+                                        font.pixelSize: PixelTheme.microSize
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                                PixelButton {
+                                    text: "重扫"
+                                    onClicked: appViewModel.rescanWatchRoot(rootRow.modelData.id)
+                                }
+                                PixelButton {
+                                    text: "移除"
+                                    danger: true
+                                    onClicked: {
+                                        page.pendingRemoveRootId = rootRow.modelData.id
+                                        confirmRemove.open()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: appViewModel.watchRoots.length === 0 ? 48 : 0
+                        visible: height > 0
+                        color: PixelTheme.paper
+                        border.color: PixelTheme.ink
+                        border.width: page.px
+                        PixelText {
+                            anchors.centerIn: parent
+                            text: "尚未配置真实图库 // 当前继续使用 DEMO DATA"
+                            mono: true
+                        }
+                    }
 
                     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 2 * page.px; color: PixelTheme.ink }
                     PixelText { text: "视觉 Provider"; font.pixelSize: PixelTheme.titleSize; font.bold: true }
@@ -184,6 +283,44 @@ Item {
                 tone: "inverse"
                 mono: true
                 wrapMode: Text.Wrap
+            }
+        }
+    }
+
+    Popup {
+        id: confirmRemove
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: 430
+        height: 150
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        background: Rectangle {
+            color: PixelTheme.paper
+            border.color: PixelTheme.ink
+            border.width: 2 * page.px
+        }
+        contentItem: ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 14
+            PixelText { text: "停止监听这个目录？"; font.pixelSize: PixelTheme.titleSize; font.bold: true }
+            PixelText {
+                Layout.fillWidth: true
+                text: "只移除监听配置；原图、缓存和历史记录均不会删除。"
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                PixelButton { text: "取消"; onClicked: confirmRemove.close() }
+                PixelButton {
+                    text: "确认移除"
+                    danger: true
+                    onClicked: {
+                        appViewModel.removeWatchRoot(page.pendingRemoveRootId)
+                        confirmRemove.close()
+                    }
+                }
             }
         }
     }

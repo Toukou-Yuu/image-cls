@@ -8,6 +8,7 @@ from collections.abc import Mapping, MutableMapping
 from io import StringIO
 from pathlib import Path
 from typing import Any, cast
+from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import ValidationError
 from ruamel.yaml import YAML
@@ -52,6 +53,21 @@ def _deep_merge(target: Any, source: Any) -> Any:
     return source
 
 
+def _deep_fill(target: Any, defaults: Any) -> Any:
+    if isinstance(target, MutableMapping) and isinstance(defaults, Mapping):
+        for key, value in defaults.items():
+            if key not in target:
+                target[key] = value
+            elif isinstance(target[key], MutableMapping) and isinstance(value, Mapping):
+                _deep_fill(target[key], value)
+    return target
+
+
+def _root_id(path: str) -> str:
+    normalized = os.path.normcase(os.path.normpath(str(Path(path).resolve(strict=False))))
+    return str(uuid5(NAMESPACE_URL, f"image-index-root:{normalized}"))
+
+
 class ConfigFileRepository:
     def __init__(self, template_path: Path, runtime_path: Path) -> None:
         self.template_path = template_path
@@ -88,10 +104,45 @@ class ConfigFileRepository:
         except ValidationError as error:
             raise ConfigLoadError(_issues_from_validation(error)) from error
 
+    def _migrate_document(self, document: Any) -> tuple[Any, bool]:
+        version = document.get("schema_version") if isinstance(document, Mapping) else None
+        if version == 2:
+            return document, False
+        if version != 1 or not isinstance(document, MutableMapping):
+            raise ConfigLoadError(
+                (ConfigIssue(field="schema_version", message=f"unsupported version: {version}"),)
+            )
+        paths = document.get("paths")
+        if not isinstance(paths, MutableMapping):
+            raise ConfigLoadError((ConfigIssue(field="paths", message="must be a mapping"),))
+        roots_value: Any = paths.get("watched_roots", [])
+        if not isinstance(roots_value, list):
+            raise ConfigLoadError(
+                (ConfigIssue(field="paths.watched_roots", message="must be a list"),)
+            )
+        roots = cast(list[Any], roots_value)
+        paths["watched_roots"] = [
+            {
+                "id": _root_id(str(path)),
+                "path": str(Path(str(path)).resolve(strict=False)),
+                "enabled": True,
+                "recursive": True,
+                "follow_links": False,
+            }
+            for path in roots
+        ]
+        document["schema_version"] = 2
+        template = self._load_document(self.template_path.read_text(encoding="utf-8"))
+        _deep_fill(document, template)
+        return document, True
+
     def reload(self) -> AppConfig:
         self.ensure_exists()
         text = self.runtime_path.read_text(encoding="utf-8")
-        config = self._validate(self._load_document(text))
+        document, migrated = self._migrate_document(self._load_document(text))
+        config = self._validate(document)
+        if migrated:
+            self._atomic_write(self._dump(document))
         self._current = config
         return config
 
@@ -155,6 +206,7 @@ class ConfigFileRepository:
     def save_yaml(self, yaml_text: str) -> SaveConfigResult:
         try:
             document = self._load_document(yaml_text)
+            document, _migrated = self._migrate_document(document)
             self._restore_secret_placeholders(document)
             new_config = self._validate(document)
         except ConfigLoadError as error:
