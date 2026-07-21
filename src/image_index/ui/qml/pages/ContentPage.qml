@@ -144,8 +144,8 @@ Item {
                                             sourceSize: Qt.size(352, 192)
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
-                                            smooth: false
-                                            mipmap: false
+                                            smooth: true
+                                            mipmap: true
                                         }
                                         PixelText {
                                             anchors.left: parent.left

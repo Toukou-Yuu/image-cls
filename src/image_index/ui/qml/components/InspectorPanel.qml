@@ -57,8 +57,8 @@ PixelPanel {
                     sourceSize: Qt.size(720, 440)
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
-                    smooth: false
-                    mipmap: false
+                    smooth: true
+                    mipmap: true
                 }
             }
 

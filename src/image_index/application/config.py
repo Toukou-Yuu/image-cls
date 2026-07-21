@@ -33,7 +33,7 @@ class UiSettings(StrictModel):
     reduced_motion: bool = False
     respect_os_reduced_motion: bool = True
     sound_enabled: bool = False
-    preview_mode: Literal["original", "grayscale", "one_bit"] = "original"
+    preview_mode: Literal["original"] = "original"
     metrics_refresh_ms: int = Field(default=1000, ge=250, le=10000)
 
 

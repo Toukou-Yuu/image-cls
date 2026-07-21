@@ -79,8 +79,8 @@ Item {
                                     sourceSize: Qt.size(440, 264)
                                     fillMode: Image.PreserveAspectCrop
                                     asynchronous: true
-                                    smooth: false
-                                    mipmap: false
+                                    smooth: true
+                                    mipmap: true
                                 }
                                 Rectangle {
                                     Layout.fillWidth: true

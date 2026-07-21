@@ -18,9 +18,8 @@ def test_bundled_pixel_fonts_are_exact_matches(qapp: object, project_root: Path)
 
 
 @pytest.mark.ui
-def test_mock_thumbnails_are_strictly_binary(qapp: object) -> None:
+def test_mock_thumbnails_preserve_full_colour(qapp: object) -> None:
     provider = MockImageProvider()
-    allowed = {(0, 0, 0), (255, 255, 255)}
     for index in range(24):
         actual_size = QSize()
         image = provider.requestImage(str(index), actual_size, QSize(96, 64))
@@ -30,8 +29,8 @@ def test_mock_thumbnails_are_strictly_binary(qapp: object) -> None:
             for y in range(image.height())
             for x in range(image.width())
         }
-        assert colors <= allowed
-        assert colors == allowed
+        assert len(colors) > 16
+        assert any(red != green or green != blue for red, green, blue in colors)
 
 
 def test_qml_palette_contains_only_black_and_white(project_root: Path) -> None:
