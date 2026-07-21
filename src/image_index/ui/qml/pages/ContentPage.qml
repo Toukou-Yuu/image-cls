@@ -214,7 +214,7 @@ Item {
                             tone: "inverse"
                             mono: true
                             font.pixelSize: PixelTheme.microSize
-                            text: "重复位置 " + appViewModel.ingestionStatus.duplicateLocations
+                            text: "重复图片 " + appViewModel.ingestionStatus.duplicateLocations
                                 + "  失败 " + appViewModel.ingestionStatus.failed
                         }
                     }
