@@ -108,7 +108,7 @@ def test_qml_loads_and_all_pages_switch(
     engine.rootContext().setContextProperty("appViewModel", view_model)
     engine.load(QUrl.fromLocalFile(str(project_root / "src/image_index/ui/qml/Main.qml")))
     try:
-        assert engine.rootObjects()
+        assert engine.rootObjects(), qml_messages
         root = engine.rootObjects()[0]
         assert root.objectName() == "mainWindow"
         for page in range(5):
@@ -205,6 +205,89 @@ def test_qml_loads_and_all_pages_switch(
         assert root.findChild(QObject, "remoteBatchProgress") is not None
         assert catalog_grid.property("cellWidth") > 0
         assert catalog_grid.property("count") == 300
+
+        content_page = root.findChild(QObject, "contentPage")
+        theme_inspector = root.findChild(QObject, "themeInspectorPanel")
+        similarity_panel = root.findChild(QObject, "similarityPanel")
+        similarity_list = root.findChild(QObject, "similarityResultList")
+        assert isinstance(theme_inspector, QObject)
+        assert isinstance(similarity_panel, QObject)
+        description_section = theme_inspector.findChild(
+            QObject, "inspectorDescriptionSection"
+        )
+        tags_section = theme_inspector.findChild(QObject, "inspectorTagsSection")
+        theme_scroll = theme_inspector.findChild(QObject, "inspectorScrollView")
+        assert all(
+            item is not None
+            for item in (
+                content_page,
+                theme_inspector,
+                similarity_panel,
+                similarity_list,
+                description_section,
+                tags_section,
+                theme_scroll,
+            )
+        )
+        assert content_page.property("wideInspectors") is True
+        assert theme_inspector.property("visible") is True
+        assert similarity_panel.property("visible") is True
+
+        view_model._selected = {
+            **catalog_records[0],
+            "summary": "很长的场景描述。" * 120,
+            "tags": [f"多行标签-{index:02d}" for index in range(30)]
+            + ["不会横向溢出的超长标签" * 20],
+        }
+        view_model.selectedChanged.emit()
+        root.setProperty("height", 720)
+        QCoreApplication.processEvents()
+        assert description_section.property("height") > 94
+        assert tags_section.property("height") > 112
+        theme_flickable = theme_scroll.property("contentItem")
+        assert isinstance(theme_flickable, QQuickItem)
+        assert theme_flickable.property("contentHeight") > theme_flickable.property("height")
+        theme_flickable.setProperty("contentY", 100)
+        assert theme_flickable.property("contentY") == pytest.approx(100)
+
+        search_records = [
+            {**catalog_records[index], "similarity": 1.0 - index / 100}
+            for index in range(50)
+        ]
+        view_model._search_records = search_records
+        view_model._search_model.replace_records(search_records)
+        view_model._search_status = "READY"
+        view_model.searchChanged.emit()
+        QCoreApplication.processEvents()
+        assert view_model.searchResultCount == 50
+        assert view_model.searchTopSimilarity == pytest.approx(1.0)
+        assert similarity_list.property("count") == 50
+        assert similarity_list.property("contentHeight") > similarity_list.property("height")
+        assert catalog_grid.property("count") == 300
+
+        root.setProperty("width", 1280)
+        QCoreApplication.processEvents()
+        assert content_page.property("wideInspectors") is False
+        view_model.searchChanged.emit()
+        QCoreApplication.processEvents()
+        assert theme_inspector.property("visible") is False
+        assert similarity_panel.property("visible") is True
+        similarity_list.setProperty("currentIndex", 0)
+        QCoreApplication.processEvents()
+        first_result = similarity_list.property("currentItem")
+        assert isinstance(first_result, QQuickItem)
+        click_result = first_result.mapToScene(
+            QPointF(first_result.width() / 2, first_result.height() / 2)
+        ).toPoint()
+        QTest.mouseClick(root, Qt.MouseButton.LeftButton, pos=click_result)
+        QCoreApplication.processEvents()
+        assert view_model.selected["id"] == search_records[0]["id"]
+        assert theme_inspector.property("visible") is True
+        assert similarity_panel.property("visible") is False
+        root.setProperty("width", 1680)
+        root.setProperty("height", 960)
+        QCoreApplication.processEvents()
+
         review_model = view_model.reviewModel
         assert isinstance(review_model, ReviewListModel)
         review_model.sync_records(
@@ -299,6 +382,8 @@ def test_qml_loads_and_all_pages_switch(
             "Binding loop",
             "TypeError",
             "ScrollBar attached property must be attached",
+            "Cannot assign to non-existent property",
+            "Unable to assign",
         )
         assert not [message for message in qml_messages if any(x in message for x in forbidden)]
         root_id = view_model.watchRoots[0]["id"]

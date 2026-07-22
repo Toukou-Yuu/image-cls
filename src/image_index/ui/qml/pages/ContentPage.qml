@@ -6,8 +6,19 @@ import "../components"
 
 Item {
     id: page
+    objectName: "contentPage"
     readonly property real px: PixelTheme.hairline(Screen.devicePixelRatio)
     readonly property bool catalogMode: appViewModel.catalogMode === "catalog"
+    readonly property bool wideInspectors: width >= 520 + PixelTheme.inspectorWidth * 2
+    property int compactInspectorTab: 0
+
+    Connections {
+        target: appViewModel
+        function onSearchChanged() {
+            if (!page.wideInspectors && appViewModel.searchStatus !== "IDLE")
+                page.compactInspectorTab = 1
+        }
+    }
 
     RowLayout {
         anchors.fill: parent
@@ -51,16 +62,27 @@ Item {
                             enabled: page.catalogMode
                             onClicked: {
                                 if (appViewModel.searchStatus === "SEARCHING") appViewModel.cancelSearch()
-                                else appViewModel.searchBySelected()
+                                else {
+                                    if (!page.wideInspectors) page.compactInspectorTab = 1
+                                    appViewModel.searchBySelected()
+                                }
                             }
                         }
                         PixelButton {
-                            objectName: "clearImageSearchButton"
-                            visible: appViewModel.searchActive
-                            text: "返回图库"
-                            iconName: "close"
+                            objectName: "compactThemeTabButton"
+                            visible: !page.wideInspectors
+                            text: "主题"
+                            selected: page.compactInspectorTab === 0
                             implicitWidth: 92
-                            onClicked: appViewModel.clearSearch()
+                            onClicked: page.compactInspectorTab = 0
+                        }
+                        PixelButton {
+                            objectName: "compactSimilarityTabButton"
+                            visible: !page.wideInspectors
+                            text: "相似 " + appViewModel.searchResultCount
+                            selected: page.compactInspectorTab === 1
+                            implicitWidth: 92
+                            onClicked: page.compactInspectorTab = 1
                         }
                         PixelButton {
                             text: "紧凑"
@@ -124,20 +146,18 @@ Item {
                         spacing: 10
                         PixelIcon { name: "content"; foreground: PixelTheme.paper; width: 16; height: 16 }
                         PixelText {
-                            text: appViewModel.searchActive ? "以图搜图" : "内容特征"
+                            text: "内容特征"
                             tone: "inverse"
                             font.bold: true
                         }
                         PixelText {
                             tone: "inverse"
                             mono: true
-                            text: appViewModel.searchActive
-                                ? "状态 " + appViewModel.searchStatus + " / 结果 " + catalogGrid.count
-                                : "文件 " + appViewModel.ingestionStatus.discovered
-                                    + " / 就绪 " + appViewModel.ingestionStatus.readyLocations
-                                    + " / 排队 " + (appViewModel.ingestionStatus.retryPending
-                                        + appViewModel.ingestionStatus.stabilizing)
-                                    + " / 处理中 " + appViewModel.ingestionStatus.preprocessing
+                            text: "文件 " + appViewModel.ingestionStatus.discovered
+                                + " / 就绪 " + appViewModel.ingestionStatus.readyLocations
+                                + " / 排队 " + (appViewModel.ingestionStatus.retryPending
+                                    + appViewModel.ingestionStatus.stabilizing)
+                                + " / 处理中 " + appViewModel.ingestionStatus.preprocessing
                         }
                         Item { Layout.fillWidth: true }
                         PixelText {
@@ -157,7 +177,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
-                    model: appViewModel.searchActive ? appViewModel.searchModel : appViewModel.galleryModel
+                    model: appViewModel.galleryModel
                     readonly property real desiredWidth: appViewModel.galleryDensity === "compact" ? 154 : 208
                     readonly property int columns: Math.max(1, Math.floor(width / desiredWidth))
                     cellWidth: Math.floor(width / columns)
@@ -234,18 +254,8 @@ Item {
                     PixelText {
                         anchors.centerIn: parent
                         visible: catalogGrid.count === 0
-                        text: appViewModel.searchStatus === "SEARCHING"
-                            ? "正在生成查询向量并执行精确检索…"
-                            : appViewModel.searchStatus === "WAITING_FEATURE"
-                                ? "当前图片尚无向量，已进入内容分析队列…"
-                            : appViewModel.searchStatus === "PAUSED"
-                                ? "Provider 请求已暂停；恢复后将自动搜索"
-                            : appViewModel.searchStatus === "ERROR"
-                                ? "搜索失败；请检查 Provider 与特征版本"
-                            : appViewModel.searchStatus === "EMPTY"
-                                ? "当前特征空间没有可显示的相似图片"
-                            : appViewModel.ingestionStatus.discovered > 0
-                                ? "图片正在进入处理队列…" : "监听目录中尚未发现支持的图片"
+                        text: appViewModel.ingestionStatus.discovered > 0
+                            ? "图片正在进入处理队列…" : "监听目录中尚未发现支持的图片"
                         mono: true
                     }
 
@@ -256,6 +266,7 @@ Item {
                         enabled: page.catalogMode && appViewModel.searchStatus !== "SEARCHING"
                         onDropped: function(drop) {
                             if (drop.hasUrls && drop.urls.length > 0) {
+                                if (!page.wideInspectors) page.compactInspectorTab = 1
                                 appViewModel.searchExternalFile(drop.urls[0].toString())
                                 drop.acceptProposedAction()
                             }
@@ -275,9 +286,21 @@ Item {
         }
 
         InspectorPanel {
+            id: themeInspector
+            objectName: "themeInspectorPanel"
             Layout.preferredWidth: PixelTheme.inspectorWidth
             Layout.fillHeight: true
+            visible: page.wideInspectors || page.compactInspectorTab === 0
             contextLabel: "主题"
+            showSimilaritySection: false
+        }
+
+        SimilarityPanel {
+            id: similarityInspector
+            Layout.preferredWidth: PixelTheme.inspectorWidth
+            Layout.fillHeight: true
+            visible: page.wideInspectors || page.compactInspectorTab === 1
+            onResultActivated: if (!page.wideInspectors) page.compactInspectorTab = 0
         }
     }
 }

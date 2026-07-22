@@ -6,6 +6,7 @@ import QtQuick.Window
 PixelPanel {
     id: panel
     property string contextLabel: "主题"
+    property bool showSimilaritySection: true
     readonly property real px: PixelTheme.hairline(Screen.devicePixelRatio)
     readonly property bool styleContext: contextLabel.indexOf("风格") >= 0
     readonly property bool clusterContext: contextLabel.indexOf("簇") >= 0
@@ -17,15 +18,20 @@ PixelPanel {
         : clusterContext ? "密度分布" : "相似度"
     color: PixelTheme.paper
 
-    Flickable {
+    ScrollView {
+        id: detailsScroll
+        objectName: "inspectorScrollView"
         anchors.fill: parent
-        contentHeight: details.height
         clip: true
-        boundsBehavior: Flickable.StopAtBounds
+        contentWidth: availableWidth
+        contentHeight: details.height
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        ScrollBar.vertical.policy: ScrollBar.AsNeeded
+        Component.onCompleted: contentItem.boundsBehavior = Flickable.StopAtBounds
 
         Column {
             id: details
-            width: parent.width
+            width: detailsScroll.availableWidth
             spacing: 0
 
             Rectangle {
@@ -63,16 +69,23 @@ PixelPanel {
             }
 
             Rectangle {
+                objectName: "inspectorDescriptionSection"
                 width: parent.width
-                height: 94
+                height: Math.max(94, descriptionContent.height + 20)
                 color: PixelTheme.paper
                 border.color: PixelTheme.ink
                 border.width: panel.px
                 Column {
-                    anchors.fill: parent
-                    anchors.margins: 10
+                    id: descriptionContent
+                    x: 10
+                    y: 10
+                    width: parent.width - 20
                     spacing: 5
-                    PixelText { text: panel.descriptionLabel; font.pixelSize: PixelTheme.titleSize; font.bold: true }
+                    PixelText {
+                        text: panel.descriptionLabel
+                        font.pixelSize: PixelTheme.titleSize
+                        font.bold: true
+                    }
                     PixelText {
                         width: parent.width
                         text: appViewModel.selected.summary || "未选择"
@@ -83,29 +96,48 @@ PixelPanel {
             }
 
             Rectangle {
+                objectName: "inspectorTagsSection"
                 width: parent.width
-                height: 112
+                height: Math.max(112, tagsContent.height + 20)
                 color: PixelTheme.paper
                 border.color: PixelTheme.ink
                 border.width: panel.px
                 Column {
-                    anchors.fill: parent
-                    anchors.margins: 10
+                    id: tagsContent
+                    x: 10
+                    y: 10
+                    width: parent.width - 20
                     spacing: 7
-                    PixelText { text: panel.tagsLabel; font.pixelSize: PixelTheme.titleSize; font.bold: true }
+                    PixelText {
+                        text: panel.tagsLabel
+                        font.pixelSize: PixelTheme.titleSize
+                        font.bold: true
+                    }
                     Flow {
+                        id: tagsFlow
+                        objectName: "inspectorTagsFlow"
                         width: parent.width
+                        height: childrenRect.height
                         spacing: 6
                         Repeater {
                             model: appViewModel.selected.tags || []
                             delegate: Rectangle {
                                 required property var modelData
-                                width: tag.implicitWidth + 16
+                                width: Math.min(tagsFlow.width, tag.implicitWidth + 16)
                                 height: 24
                                 color: PixelTheme.paper
                                 border.color: PixelTheme.ink
                                 border.width: panel.px
-                                PixelText { id: tag; anchors.centerIn: parent; text: modelData }
+                                PixelText {
+                                    id: tag
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData
+                                    elide: Text.ElideRight
+                                }
                             }
                         }
                     }
@@ -113,8 +145,9 @@ PixelPanel {
             }
 
             Rectangle {
+                visible: panel.showSimilaritySection
                 width: parent.width
-                height: 142
+                height: visible ? 142 : 0
                 color: PixelTheme.paper
                 border.color: PixelTheme.ink
                 border.width: panel.px
@@ -124,7 +157,11 @@ PixelPanel {
                     spacing: 5
                     Row {
                         width: parent.width
-                        PixelText { text: panel.scoreLabel; font.pixelSize: PixelTheme.titleSize; font.bold: true }
+                        PixelText {
+                            text: panel.scoreLabel
+                            font.pixelSize: PixelTheme.titleSize
+                            font.bold: true
+                        }
                         PixelText {
                             x: parent.width - width
                             text: (appViewModel.selected.similarity || 0).toFixed(2) + " (Top-1)"
@@ -150,28 +187,6 @@ PixelPanel {
                         PixelText { text: "0"; mono: true; font.pixelSize: PixelTheme.microSize }
                         PixelText { x: parent.width / 2 - width / 2; text: "0.50"; mono: true; font.pixelSize: PixelTheme.microSize }
                         PixelText { x: parent.width - width; text: "1.00"; mono: true; font.pixelSize: PixelTheme.microSize }
-                    }
-                }
-            }
-
-            Repeater {
-                model: ["IMG_03456.png   0.92", "IMG_01287.png   0.89", "IMG_04512.png   0.87", "IMG_00231.png   0.84", "IMG_03310.png   0.83"]
-                delegate: Rectangle {
-                    required property var modelData
-                    required property int index
-                    width: details.width
-                    height: 26
-                    color: index === 0 ? PixelTheme.ink : PixelTheme.paper
-                    border.color: PixelTheme.ink
-                    border.width: panel.px
-                    PixelText {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 9
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: (index + 1).toString().padStart(2, "0") + "  " + modelData
-                        mono: true
-                        tone: index === 0 ? "inverse" : "normal"
-                        font.pixelSize: PixelTheme.microSize
                     }
                 }
             }

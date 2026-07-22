@@ -28,6 +28,18 @@ def test_qml_palette_contains_only_black_and_white(project_root: Path) -> None:
     assert colors == {"#000000", "#ffffff"}
 
 
+def test_content_similarity_panel_uses_real_results_and_scrolls(project_root: Path) -> None:
+    components = project_root / "src/image_index/ui/qml/components"
+    inspector = (components / "InspectorPanel.qml").read_text(encoding="utf-8")
+    similarity = (components / "SimilarityPanel.qml").read_text(encoding="utf-8")
+
+    assert "ScrollBar.vertical.policy: ScrollBar.AsNeeded" in inspector
+    assert "ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }" in similarity
+    assert "model: appViewModel.searchModel" in similarity
+    assert "IMG_03456.png" not in inspector
+    assert "IMG_01287.png" not in inspector
+
+
 @pytest.mark.ui
 def test_pixel_grid_helpers_map_to_physical_pixels(
     qapp: object,

@@ -272,6 +272,18 @@ class AppViewModel(QObject):
     def searchActive(self) -> bool:
         return self._search_status != "IDLE" or bool(self._search_records)
 
+    @Property(int, notify=searchChanged)
+    def searchResultCount(self) -> int:
+        return len(self._search_records)
+
+    @Property(float, notify=searchChanged)
+    def searchTopSimilarity(self) -> float:
+        return (
+            float(self._search_records[0].get("similarity", 0.0))
+            if self._search_records
+            else 0.0
+        )
+
     @Property(list, notify=catalogChanged)
     def contentGroups(self) -> list[dict[str, Any]]:
         return []
