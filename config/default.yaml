@@ -63,7 +63,7 @@ providers:
       local_qwen:
         base_url: http://127.0.0.1:8080/v1
         api_key: ""
-        model: A:/project/llm/models/gguf/Qwen_Qwen3.5-4B-Q8_0.gguf
+        model: Qwen_Qwen3.5-4B-Q8_0.gguf
         timeout_seconds: 120.0
         max_concurrency: 1
         requests_per_minute: 30

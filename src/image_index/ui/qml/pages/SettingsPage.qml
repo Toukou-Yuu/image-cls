@@ -18,7 +18,9 @@ Item {
         reducedCheck.checked = appViewModel.reducedMotion
         remoteCheck.checked = appViewModel.remotePaused
         visionUrl.text = appViewModel.visionBaseUrl
+        visionModel.text = appViewModel.visionModel
         embeddingUrl.text = appViewModel.embeddingBaseUrl
+        embeddingModel.text = appViewModel.embeddingModel
         rawEditor.text = appViewModel.configYaml
         if (!page.promptDirty) {
             promptEditor.text = appViewModel.contentPrompt
@@ -201,6 +203,19 @@ Item {
                         placeholderText: "Base URL"
                     }
                     PixelInput {
+                        id: visionModel
+                        objectName: "visionModelField"
+                        Layout.fillWidth: true
+                        placeholderText: "模型名称"
+                    }
+                    PixelText {
+                        Layout.fillWidth: true
+                        text: "填写 /models 中的模型名称；服务返回绝对路径时会自动按文件名匹配。更换后会创建新的内容标注空间。"
+                        wrapMode: Text.Wrap
+                        mono: true
+                        font.pixelSize: PixelTheme.microSize
+                    }
+                    PixelInput {
                         id: visionKey
                         Layout.fillWidth: true
                         placeholderText: "API Key（留空保持原值）"
@@ -215,6 +230,19 @@ Item {
                         objectName: "embeddingUrlField"
                         Layout.fillWidth: true
                         placeholderText: "Base URL"
+                    }
+                    PixelInput {
+                        id: embeddingModel
+                        objectName: "embeddingModelField"
+                        Layout.fillWidth: true
+                        placeholderText: "模型名称"
+                    }
+                    PixelText {
+                        Layout.fillWidth: true
+                        text: "更换 Embedding 模型会创建新的向量空间，并重新生成向量与搜索索引。"
+                        wrapMode: Text.Wrap
+                        mono: true
+                        font.pixelSize: PixelTheme.microSize
                     }
                     PixelInput {
                         id: embeddingKey
@@ -233,7 +261,9 @@ Item {
                                 reducedCheck.checked,
                                 remoteCheck.checked,
                                 visionUrl.text,
+                                visionModel.text,
                                 embeddingUrl.text,
+                                embeddingModel.text,
                                 visionKey.text,
                                 embeddingKey.text
                             )

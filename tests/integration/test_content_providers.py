@@ -106,7 +106,7 @@ def test_vision_adapter_removes_style_only_themes(
     assert result.themes == ("室内生活",)
 
 
-def test_vision_adapter_accepts_equivalent_windows_model_paths(
+def test_vision_adapter_accepts_model_name_when_provider_returns_absolute_path(
     provider_server: tuple[ThreadingHTTPServer, str],
 ) -> None:
     _server, base_url = provider_server
@@ -125,7 +125,7 @@ def test_vision_adapter_accepts_equivalent_windows_model_paths(
     }
     profile = ProviderProfile(
         base_url=base_url,
-        model=r"A:\\project\\llm\\models\\vision.gguf",
+        model="vision.gguf",
         retry_attempts=1,
     )
 
@@ -139,6 +139,40 @@ def test_vision_adapter_accepts_equivalent_windows_model_paths(
     )
 
     assert result.scene == "房间"
+    assert ProviderHandler.request_body["model"] == "vision.gguf"
+
+
+def test_vision_model_mismatch_redacts_provider_path(
+    provider_server: tuple[ThreadingHTTPServer, str],
+) -> None:
+    _server, base_url = provider_server
+    annotation = {
+        "themes": ["室内"],
+        "scene": "房间",
+        "activities": [],
+        "subject_categories": ["家具"],
+        "description": "室内场景。",
+        "confidence": 0.9,
+    }
+    ProviderHandler.response_body = {
+        "model": r"A:\private\models\other.gguf",
+        "choices": [{"message": {"content": json.dumps(annotation)}}],
+    }
+    profile = ProviderProfile(base_url=base_url, model="vision.gguf", retry_attempts=1)
+
+    with pytest.raises(ProviderError) as caught:
+        OpenAICompatibleVisionProvider("local", profile).analyze(
+            VisionRequest(
+                (ImagePayload(b"jpeg", "image/jpeg"),),
+                "analyze",
+                "content-prompt-v1",
+                "content-schema-v1",
+            )
+        )
+
+    assert caught.value.error_type is ProviderErrorType.MODEL_MISMATCH
+    assert "other.gguf" in str(caught.value)
+    assert r"A:\private" not in str(caught.value)
 
 
 def test_embedding_adapter_aggregates_and_normalizes_multiple_images(

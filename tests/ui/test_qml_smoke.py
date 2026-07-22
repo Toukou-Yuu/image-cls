@@ -146,6 +146,9 @@ def test_qml_loads_and_all_pages_switch(
         assert view_model.catalogMode == "catalog"
         assert view_model.watchRoots[0]["path"] == str(library)
         settings_page = root.findChild(QObject, "settingsPage")
+        save_settings = root.findChild(QObject, "saveSettingsButton")
+        vision_model = root.findChild(QObject, "visionModelField")
+        embedding_model = root.findChild(QObject, "embeddingModelField")
         prompt_scroll_view = root.findChild(QObject, "contentPromptScrollView")
         prompt_editor = root.findChild(QObject, "contentPromptEditor")
         save_prompt = root.findChild(QObject, "savePromptButton")
@@ -157,6 +160,9 @@ def test_qml_loads_and_all_pages_switch(
             item is not None
             for item in (
                 settings_page,
+                save_settings,
+                vision_model,
+                embedding_model,
                 prompt_scroll_view,
                 prompt_editor,
                 save_prompt,
@@ -166,6 +172,18 @@ def test_qml_loads_and_all_pages_switch(
                 warning_text,
             )
         )
+        assert vision_model.property("text") == view_model.visionModel
+        assert embedding_model.property("text") == view_model.embeddingModel
+        vision_model.setProperty("text", "vision-model-v2")
+        embedding_model.setProperty("text", "embedding-model-v2")
+        assert QMetaObject.invokeMethod(save_settings, "click")
+        QCoreApplication.processEvents()
+        assert config_repository.current.providers.vision.profiles["local_qwen"].model == (
+            "vision-model-v2"
+        )
+        assert config_repository.current.providers.embedding.profiles[
+            "local_qwen_vl"
+        ].model == "embedding-model-v2"
         view_model._ingestion_status_cache["uniqueImages"] = 280
         view_model.ingestionStatusChanged.emit()
         view_model.switchPage(4)

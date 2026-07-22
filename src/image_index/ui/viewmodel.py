@@ -103,6 +103,10 @@ def _status_map(status: SystemStatus) -> dict[str, Any]:
     }
 
 
+def _model_name(value: str) -> str:
+    return value.replace("\\", "/").rsplit("/", 1)[-1]
+
+
 class AppViewModel(QObject):
     currentPageChanged = Signal()
     selectedChanged = Signal()
@@ -382,9 +386,19 @@ class AppViewModel(QObject):
         return group.profiles[group.active_profile].base_url
 
     @Property(str, notify=configChanged)
+    def visionModel(self) -> str:
+        group = self._config.providers.vision
+        return _model_name(group.profiles[group.active_profile].model)
+
+    @Property(str, notify=configChanged)
     def embeddingBaseUrl(self) -> str:
         group = self._config.providers.embedding
         return group.profiles[group.active_profile].base_url
+
+    @Property(str, notify=configChanged)
+    def embeddingModel(self) -> str:
+        group = self._config.providers.embedding
+        return group.profiles[group.active_profile].model
 
     @Property(str, notify=configChanged)
     def contentPrompt(self) -> str:
@@ -481,14 +495,16 @@ class AppViewModel(QObject):
             message = "远程请求已暂停" if updated.providers.pause_all_remote else "远程请求已恢复"
             self._set_toast(message)
 
-    @Slot(str, bool, bool, str, str, str, str, result=bool)
+    @Slot(str, bool, bool, str, str, str, str, str, str, result=bool)
     def saveSettings(
         self,
         locale: str,
         reduced_motion: bool,
         remote_paused: bool,
         vision_url: str,
+        vision_model: str,
         embedding_url: str,
+        embedding_model: str,
         vision_key: str,
         embedding_key: str,
     ) -> bool:
@@ -501,7 +517,9 @@ class AppViewModel(QObject):
         vision_profile = vision_group.profiles[vision_group.active_profile]
         embedding_profile = embedding_group.profiles[embedding_group.active_profile]
         vision_profile.base_url = vision_url
+        vision_profile.model = vision_model.strip()
         embedding_profile.base_url = embedding_url
+        embedding_profile.model = embedding_model.strip()
         if vision_key and vision_key != "••••••":
             vision_profile.api_key = vision_key
         if embedding_key and embedding_key != "••••••":

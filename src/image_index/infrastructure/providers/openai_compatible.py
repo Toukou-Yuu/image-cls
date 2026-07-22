@@ -65,7 +65,22 @@ def _model_identity_matches(configured: str, returned: object) -> bool:
         return False
     configured_path = ntpath.normcase(ntpath.normpath(configured.replace("/", "\\")))
     returned_path = ntpath.normcase(ntpath.normpath(returned.replace("/", "\\")))
-    return configured_path == returned_path
+    if configured_path == returned_path:
+        return True
+    configured_has_path = any(marker in configured for marker in path_markers)
+    returned_is_absolute = ntpath.isabs(returned_path) or returned.startswith("/")
+    return (
+        not configured_has_path
+        and returned_is_absolute
+        and ntpath.normcase(ntpath.basename(configured_path))
+        == ntpath.normcase(ntpath.basename(returned_path))
+    )
+
+
+def _model_name(value: object) -> str:
+    if not isinstance(value, str):
+        return "<invalid>"
+    return ntpath.basename(value.replace("/", "\\")) or value
 
 
 def _data_url(image: ImagePayload) -> str:
@@ -292,7 +307,8 @@ class OpenAICompatibleVisionProvider:
         if response_model and not _model_identity_matches(self.profile.model, response_model):
             raise ProviderError(
                 ProviderErrorType.MODEL_MISMATCH,
-                f"Vision response model {response_model!r} does not match configured model",
+                f"Vision response model {_model_name(response_model)!r} does not match "
+                f"configured model {_model_name(self.profile.model)!r}",
                 retryable=False,
             )
         themes = tuple(
@@ -349,7 +365,8 @@ class OpenAICompatibleEmbeddingProvider:
         if response_model and not _model_identity_matches(self.profile.model, response_model):
             raise ProviderError(
                 ProviderErrorType.MODEL_MISMATCH,
-                f"Embedding response model {response_model!r} does not match configured model",
+                f"Embedding response model {_model_name(response_model)!r} does not match "
+                f"configured model {_model_name(self.profile.model)!r}",
                 retryable=False,
             )
         if not isinstance(raw_vector, list):
