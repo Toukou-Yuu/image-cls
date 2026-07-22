@@ -52,7 +52,7 @@ class InspectorDetails:
     image_url: str
     tags: tuple[str, ...]
     similarity: float
-    source: str = "DEMO DATA"
+    source: str = ""
 
 
 @dataclass(frozen=True, slots=True)

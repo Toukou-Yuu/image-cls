@@ -6,8 +6,11 @@ import "../components"
 
 Item {
     id: page
+    objectName: "settingsPage"
     property int activeTab: 0
     property string pendingRemoveRootId: ""
+    property bool promptDirty: false
+    property bool promptInitialized: false
     readonly property real px: PixelTheme.hairline(Screen.devicePixelRatio)
 
     function refreshFields() {
@@ -17,9 +20,16 @@ Item {
         visionUrl.text = appViewModel.visionBaseUrl
         embeddingUrl.text = appViewModel.embeddingBaseUrl
         rawEditor.text = appViewModel.configYaml
+        if (!page.promptDirty) {
+            promptEditor.text = appViewModel.contentPrompt
+            page.promptDirty = false
+        }
     }
 
-    Component.onCompleted: refreshFields()
+    Component.onCompleted: {
+        refreshFields()
+        page.promptInitialized = true
+    }
     Connections {
         target: appViewModel
         function onConfigChanged() { page.refreshFields() }
@@ -46,6 +56,7 @@ Item {
                 Item { Layout.fillWidth: true }
                 PixelButton { text: "常用设置"; selected: page.activeTab === 0; onClicked: page.activeTab = 0 }
                 PixelButton { text: "高级 YAML"; selected: page.activeTab === 1; onClicked: page.activeTab = 1 }
+                PixelButton { text: "内容提示词"; selected: page.activeTab === 2; onClicked: page.activeTab = 2 }
             }
         }
 
@@ -175,14 +186,14 @@ Item {
                         border.width: page.px
                         PixelText {
                             anchors.centerIn: parent
-                            text: "尚未配置真实图库 // 当前继续使用 DEMO DATA"
+                            text: "尚未配置图库 // 请添加本地图片目录"
                             mono: true
                         }
                     }
 
                     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 2 * page.px; color: PixelTheme.ink }
                     PixelText { text: "视觉 Provider"; font.pixelSize: PixelTheme.titleSize; font.bold: true }
-                    PixelText { text: "OPENAI-COMPATIBLE // ACTIVE PROFILE: fake"; mono: true; font.pixelSize: PixelTheme.microSize }
+                    PixelText { text: "OPENAI-COMPATIBLE // VISION"; mono: true; font.pixelSize: PixelTheme.microSize }
                     PixelInput {
                         id: visionUrl
                         objectName: "visionUrlField"
@@ -198,7 +209,7 @@ Item {
 
                     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: page.px; color: PixelTheme.ink }
                     PixelText { text: "Embedding Provider"; font.pixelSize: PixelTheme.titleSize; font.bold: true }
-                    PixelText { text: "OPENAI-COMPATIBLE // ACTIVE PROFILE: fake"; mono: true; font.pixelSize: PixelTheme.microSize }
+                    PixelText { text: "OPENAI-COMPATIBLE // EMBEDDING"; mono: true; font.pixelSize: PixelTheme.microSize }
                     PixelInput {
                         id: embeddingUrl
                         objectName: "embeddingUrlField"
@@ -272,6 +283,87 @@ Item {
                     }
                 }
             }
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 14
+                visible: page.activeTab === 2
+                spacing: 8
+                RowLayout {
+                    Layout.fillWidth: true
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        PixelText {
+                            text: "内容分析提示词 / CONTENT PROMPT"
+                            mono: true
+                            font.bold: true
+                        }
+                        PixelText {
+                            text: appViewModel.contentPromptVersion
+                                + " // SHA256 " + appViewModel.contentPromptFingerprint
+                            mono: true
+                            font.pixelSize: PixelTheme.microSize
+                        }
+                    }
+                    PixelText {
+                        text: promptEditor.length + "/" + appViewModel.contentPromptMaxLength
+                        mono: true
+                    }
+                    PixelButton {
+                        objectName: "discardPromptButton"
+                        text: "放弃修改"
+                        enabled: page.promptDirty
+                        onClicked: {
+                            promptEditor.text = appViewModel.contentPrompt
+                            page.promptDirty = false
+                        }
+                    }
+                    PixelButton {
+                        objectName: "savePromptButton"
+                        text: "确定保存提示词"
+                        iconName: "save"
+                        danger: true
+                        enabled: page.promptDirty
+                            && promptEditor.text.trim().length >= 64
+                            && promptEditor.text.trim().length <= appViewModel.contentPromptMaxLength
+                        onClicked: confirmPromptSave.open()
+                    }
+                }
+                PixelText {
+                    Layout.fillWidth: true
+                    text: "提示词语义变化会创建新的内容标注空间；Embedding 与原图不会重新生成。"
+                    wrapMode: Text.Wrap
+                    mono: true
+                    font.pixelSize: PixelTheme.microSize
+                }
+                TextArea {
+                    id: promptEditor
+                    objectName: "contentPromptEditor"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    color: PixelTheme.paper
+                    selectionColor: PixelTheme.paper
+                    selectedTextColor: PixelTheme.ink
+                    font.family: PixelTheme.monoFont
+                    font.pixelSize: PixelTheme.bodySize
+                    renderType: Text.NativeRendering
+                    wrapMode: TextEdit.Wrap
+                    persistentSelection: true
+                    selectByMouse: true
+                    onTextChanged: {
+                        if (page.promptInitialized)
+                            page.promptDirty = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim()
+                                !== appViewModel.contentPrompt
+                    }
+                    background: Rectangle {
+                        color: PixelTheme.ink
+                        border.color: PixelTheme.ink
+                        border.width: promptEditor.activeFocus ? 2 * page.px : page.px
+                    }
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                }
+            }
         }
 
         Rectangle {
@@ -326,6 +418,70 @@ Item {
                     onClicked: {
                         appViewModel.removeWatchRoot(page.pendingRemoveRootId)
                         confirmRemove.close()
+                    }
+                }
+            }
+        }
+    }
+
+    Popup {
+        id: confirmPromptSave
+        objectName: "confirmPromptSave"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: 590
+        height: appViewModel.remotePaused ? 245 : 220
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        background: Rectangle {
+            color: PixelTheme.paper
+            border.color: PixelTheme.ink
+            border.width: 2 * page.px
+        }
+        contentItem: ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 14
+            spacing: 10
+            PixelText {
+                text: "保存并重新索引内容？"
+                font.pixelSize: PixelTheme.titleSize
+                font.bold: true
+            }
+            PixelText {
+                objectName: "promptSaveWarningText"
+                Layout.fillWidth: true
+                text: "保存提示词后，将为当前图库的 "
+                    + appViewModel.ingestionStatus.uniqueImages
+                    + " 张图片创建新的内容标注版本，并重新向视觉 LLM 请求内容分析。"
+                    + "现有 Embedding 不会重新生成，旧版标注不会删除；处理过程可以暂停和恢复。"
+                wrapMode: Text.Wrap
+            }
+            PixelText {
+                Layout.fillWidth: true
+                visible: appViewModel.remotePaused
+                text: "当前 Provider 请求已暂停，新任务将在恢复后开始。"
+                wrapMode: Text.Wrap
+                font.bold: true
+            }
+            Item { Layout.fillHeight: true }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                PixelButton {
+                    objectName: "cancelPromptSaveButton"
+                    text: "取消"
+                    onClicked: confirmPromptSave.close()
+                }
+                PixelButton {
+                    objectName: "confirmSavePromptButton"
+                    text: "确定保存提示词"
+                    danger: true
+                    onClicked: {
+                        if (appViewModel.saveContentPrompt(promptEditor.text)) {
+                            promptEditor.text = appViewModel.contentPrompt
+                            page.promptDirty = false
+                            confirmPromptSave.close()
+                        }
                     }
                 }
             }

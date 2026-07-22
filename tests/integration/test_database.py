@@ -47,6 +47,82 @@ def test_migration_is_repeatable_and_enables_pragmas(project_root: Path, tmp_pat
 
 
 @pytest.mark.integration
+def test_v4_migration_removes_simulation_and_recovers_content_jobs(
+    project_root: Path, tmp_path: Path
+) -> None:
+    database_path = tmp_path / "cleanup.sqlite3"
+    runtime = initialize_database(project_root, database_path)
+    with runtime.engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO images "
+                "(id, fingerprint, media_type, byte_size, created_at, updated_at) "
+                "VALUES ('image-1', 'fingerprint-1', 'image/png', 4, CURRENT_TIMESTAMP, "
+                "CURRENT_TIMESTAMP)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO jobs "
+                "(id, image_id, task_type, feature_version, idempotency_key, state, progress, "
+                "attempt_count, max_attempts, created_at, updated_at) VALUES "
+                "('demo-job', NULL, 'demo_projection', 'old', 'demo-key', 'DISCOVERED', 0, 0, 3, "
+                "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+                "('content-job', 'image-1', 'content_analysis', 'space', 'content-key', "
+                "'ANNOTATING', 0.2, 1, 6, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO model_runs "
+                "(id, job_id, provider_kind, provider_profile, model, status, started_at) VALUES "
+                "('fake-run', 'demo-job', 'vision', 'fake', 'fake-vision', 'COMPLETED', "
+                "CURRENT_TIMESTAMP), "
+                "('stale-run', 'content-job', 'vision', 'local_qwen', 'real-model', 'RUNNING', "
+                "CURRENT_TIMESTAMP)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO features "
+                "(id, image_id, model_run_id, kind, version, space_key, payload_json, created_at) "
+                "VALUES ('fake-feature', 'image-1', 'fake-run', 'content_annotation', "
+                "'fake-space', "
+                "'fake-space', '{}', CURRENT_TIMESTAMP), "
+                "('real-feature', 'image-1', 'stale-run', 'content_annotation', 'real-space', "
+                "'real-space', '{}', CURRENT_TIMESTAMP)"
+            )
+        )
+        connection.execute(text("UPDATE alembic_version SET version_num = '0003_content_features'"))
+    runtime.engine.dispose()
+
+    migrated = initialize_database(project_root, database_path)
+    with migrated.engine.connect() as connection:
+        assert (
+            connection.execute(text("SELECT COUNT(*) FROM jobs WHERE id = 'demo-job'")).scalar_one()
+            == 0
+        )
+        assert (
+            connection.execute(text("SELECT state FROM jobs WHERE id = 'content-job'")).scalar_one()
+            == "RETRY_PENDING"
+        )
+        assert connection.execute(text("SELECT COUNT(*) FROM model_runs")).scalar_one() == 0
+        assert (
+            connection.execute(
+                text("SELECT COUNT(*) FROM features WHERE id = 'fake-feature'")
+            ).scalar_one()
+            == 0
+        )
+        assert (
+            connection.execute(
+                text("SELECT model_run_id FROM features WHERE id = 'real-feature'")
+            ).scalar_one()
+            is None
+        )
+    migrated.engine.dispose()
+
+
+@pytest.mark.integration
 def test_job_repository_is_idempotent_and_recovers(project_root: Path, tmp_path: Path) -> None:
     runtime = initialize_database(project_root, tmp_path / "jobs.sqlite3")
     repository = SqlAlchemyJobRepository(runtime.session_factory)
@@ -113,6 +189,33 @@ def test_feature_repository_keeps_spaces_separate(project_root: Path, tmp_path: 
     assert len(repository.list_vectors("content_embedding", "space-a")) == 1
     assert len(repository.list_vectors("content_embedding", "space-b")) == 1
     assert repository.get(image_id, "content_embedding", "missing") is None
+    repository.save(
+        StoredFeature(
+            image_id=image_id,
+            kind="content_annotation",
+            space_key="annotation-old",
+            payload={"description": "旧版标注"},
+        )
+    )
+    repository.save(
+        StoredFeature(
+            image_id=image_id,
+            kind="content_annotation",
+            space_key="annotation-new",
+            payload={"description": "新版标注"},
+        )
+    )
+    preferred = repository.get_many_preferred(
+        [image_id], "content_annotation", "annotation-new"
+    )
+    fallback = repository.get_many_preferred(
+        [image_id], "content_annotation", "annotation-pending"
+    )
+    assert preferred[image_id].payload == {"description": "新版标注"}
+    assert fallback[image_id].payload in (
+        {"description": "旧版标注"},
+        {"description": "新版标注"},
+    )
     runtime.engine.dispose()
 
 
@@ -268,7 +371,7 @@ def test_legacy_phase0_database_upgrades_without_losing_rows(
     with runtime.engine.connect() as connection:
         assert connection.execute(text("SELECT COUNT(*) FROM images")).scalar_one() == 1
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0003_content_features"
+            "0004_content_queue_cleanup"
         )
     assert {"quick_fingerprint", "content_hash", "preprocess_version"} <= image_columns
     assert {"root_id", "relative_path", "offline_since"} <= location_columns

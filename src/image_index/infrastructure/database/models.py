@@ -188,4 +188,11 @@ class FeedbackEventRow(Base):
 
 
 Index("ix_jobs_state_updated", JobRow.state, JobRow.updated_at)
+Index(
+    "ix_jobs_content_schedule",
+    JobRow.task_type,
+    JobRow.feature_version,
+    JobRow.state,
+    JobRow.next_attempt_at,
+)
 Index("ix_features_kind_space", FeatureRow.kind, FeatureRow.space_key)

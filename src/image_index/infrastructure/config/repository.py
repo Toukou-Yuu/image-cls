@@ -13,6 +13,7 @@ from uuid import NAMESPACE_URL, uuid5
 from pydantic import ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
+from ruamel.yaml.scalarstring import LiteralScalarString
 
 from image_index.application.config import RESTART_FIELDS, AppConfig
 from image_index.application.dto import ConfigIssue, ConfigSnapshot, SaveConfigResult
@@ -106,9 +107,9 @@ class ConfigFileRepository:
 
     def _migrate_document(self, document: Any) -> tuple[Any, bool]:
         version = document.get("schema_version") if isinstance(document, Mapping) else None
-        if version == 3:
+        if version == 5:
             return document, False
-        if version not in {1, 2} or not isinstance(document, MutableMapping):
+        if version not in {1, 2, 3, 4} or not isinstance(document, MutableMapping):
             raise ConfigLoadError(
                 (ConfigIssue(field="schema_version", message=f"unsupported version: {version}"),)
             )
@@ -132,21 +133,30 @@ class ConfigFileRepository:
                 }
                 for path in roots
             ]
-        document["schema_version"] = 3
+        document["schema_version"] = 5
         template = self._load_document(self.template_path.read_text(encoding="utf-8"))
         _deep_fill(document, template)
-        if version == 2:
-            providers = document.get("providers")
-            if isinstance(providers, MutableMapping):
-                vision = providers.get("vision")
-                embedding = providers.get("embedding")
-                if isinstance(vision, MutableMapping) and vision.get("active_profile") == "fake":
-                    vision["active_profile"] = "local_qwen"
-                if (
-                    isinstance(embedding, MutableMapping)
-                    and embedding.get("active_profile") == "fake"
-                ):
-                    embedding["active_profile"] = "local_qwen_vl"
+        app = document.get("app")
+        if isinstance(app, MutableMapping):
+            app.pop("demo_mode", None)
+            app.pop("demo_seed", None)
+        providers = document.get("providers")
+        if isinstance(providers, MutableMapping):
+            for kind, fallback in (
+                ("vision", "local_qwen"),
+                ("embedding", "local_qwen_vl"),
+            ):
+                group = providers.get(kind)
+                if not isinstance(group, MutableMapping):
+                    continue
+                profiles = group.get("profiles")
+                if isinstance(profiles, MutableMapping):
+                    profiles.pop("fake", None)
+                    for profile in profiles.values():
+                        if isinstance(profile, MutableMapping):
+                            profile.pop("protocol", None)
+                if group.get("active_profile") == "fake":
+                    group["active_profile"] = fallback
         return document, True
 
     def reload(self) -> AppConfig:
@@ -225,6 +235,9 @@ class ConfigFileRepository:
         except ConfigLoadError as error:
             return SaveConfigResult(saved=False, issues=error.issues)
         restart_required = self._restart_required(new_config)
+        content_analysis = document.get("content_analysis")
+        if isinstance(content_analysis, MutableMapping):
+            content_analysis["prompt"] = LiteralScalarString(new_config.content_analysis.prompt)
         canonical_text = self._dump(document)
         self._atomic_write(canonical_text)
         self._current = new_config

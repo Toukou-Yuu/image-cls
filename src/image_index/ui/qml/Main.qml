@@ -368,7 +368,7 @@ ApplicationWindow {
                                 PixelText {
                                     text: appViewModel.catalogMode === "catalog"
                                         ? "LOCAL CATALOG / READ ONLY"
-                                        : "DEMO / READ ONLY"
+                                        : "NO CATALOG / READ ONLY"
                                     mono: true
                                     font.pixelSize: PixelTheme.microSize
                                 }
@@ -385,7 +385,12 @@ ApplicationWindow {
                     ContentPage { }
                     StylePage { }
                     ClusterPage { }
-                    ReviewPage { }
+                    Loader {
+                        id: reviewPageLoader
+                        objectName: "reviewPageLoader"
+                        active: StackLayout.isCurrentItem
+                        source: "pages/ReviewPage.qml"
+                    }
                     SettingsPage { }
                 }
             }

@@ -12,28 +12,9 @@ from image_index.application.worker_protocol import (
     PreprocessRequest,
     PreprocessResult,
     PreprocessStarted,
-    WorkProgress,
-    WorkRequest,
-    WorkResult,
 )
 from image_index.domain.ingestion import FileObservation
 from image_index.worker.gateway import SpawnWorkerGateway
-
-
-def test_spawn_worker_completes_fake_lifecycle() -> None:
-    gateway = SpawnWorkerGateway(capacity=32)
-    events: list[object] = []
-    gateway.start()
-    try:
-        gateway.submit(WorkRequest(job_id="worker-test", scenario="success"))
-        deadline = time.monotonic() + 6
-        while time.monotonic() < deadline and not any(isinstance(e, WorkResult) for e in events):
-            gateway.drain(events.append)
-            time.sleep(0.03)
-        assert any(isinstance(event, WorkProgress) for event in events)
-        assert any(isinstance(event, WorkResult) for event in events)
-    finally:
-        gateway.shutdown()
 
 
 def test_spawn_worker_preprocesses_generated_image(tmp_path: Path) -> None:
@@ -154,13 +135,9 @@ def test_idle_worker_crash_is_detected_and_restarted() -> None:
         process.terminate()
         process.join(timeout=2)
         gateway.drain(events.append)
-        gateway.submit(WorkRequest(job_id="after-crash", scenario="success"))
-        deadline = time.monotonic() + 6
-        while time.monotonic() < deadline and not any(
-            isinstance(event, WorkResult) for event in events
-        ):
-            gateway.drain(events.append)
-            time.sleep(0.03)
-        assert any(isinstance(event, WorkResult) for event in events)
+        restarted = gateway._process  # pyright: ignore[reportPrivateUsage]
+        assert restarted is not None
+        assert restarted.pid != process.pid
+        assert restarted.is_alive()
     finally:
         gateway.shutdown()

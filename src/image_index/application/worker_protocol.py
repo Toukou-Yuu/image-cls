@@ -5,7 +5,6 @@ from enum import StrEnum
 from pathlib import Path
 
 from image_index.domain.ingestion import FileObservation, ImageProbeResult
-from image_index.domain.jobs import JobState
 
 
 class WorkSubmissionStatus(StrEnum):
@@ -14,35 +13,9 @@ class WorkSubmissionStatus(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class WorkRequest:
-    job_id: str
-    scenario: str = "success"
-
-
-@dataclass(frozen=True, slots=True)
 class WorkControl:
     job_id: str
     action: str
-
-
-@dataclass(frozen=True, slots=True)
-class WorkProgress:
-    job_id: str
-    state: JobState
-    progress: float
-
-
-@dataclass(frozen=True, slots=True)
-class WorkResult:
-    job_id: str
-
-
-@dataclass(frozen=True, slots=True)
-class WorkFailure:
-    job_id: str
-    error_type: str
-    message: str
-    retryable: bool
 
 
 @dataclass(frozen=True, slots=True)

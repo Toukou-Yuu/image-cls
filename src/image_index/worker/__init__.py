@@ -1,1 +1,1 @@
-"""Background process protocol and fake worker."""
+"""Background process protocol for image preprocessing."""

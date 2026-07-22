@@ -4,7 +4,6 @@ import logging
 import multiprocessing
 import os
 import sys
-from importlib.resources import files
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QUrl
@@ -18,7 +17,6 @@ from image_index.application.services import (
     ContentAnalysisService,
     ExactImageSearchService,
     IngestionService,
-    JobService,
 )
 from image_index.infrastructure.config import ConfigFileRepository, ConfigLoadError
 from image_index.infrastructure.database import (
@@ -36,13 +34,10 @@ from image_index.infrastructure.filesystem import (
 from image_index.infrastructure.logging_setup import configure_logging
 from image_index.infrastructure.metrics import LocalSystemMetrics
 from image_index.infrastructure.providers import (
-    FakeEmbeddingProvider,
-    FakeVisionProvider,
     OpenAICompatibleEmbeddingProvider,
     OpenAICompatibleVisionProvider,
 )
 from image_index.ui.directory_picker import QtDirectoryPicker
-from image_index.ui.mock_image_provider import MockImageProvider
 from image_index.ui.thumbnail_provider import CachedThumbnailProvider
 from image_index.ui.viewmodel import AppViewModel
 from image_index.worker.gateway import SpawnWorkerGateway
@@ -68,19 +63,11 @@ def _providers(config: AppConfig) -> tuple[VisionProvider, MultimodalEmbeddingPr
     vision_profile = vision_group.profiles[vision_group.active_profile]
     embedding_group = config.providers.embedding
     embedding_profile = embedding_group.profiles[embedding_group.active_profile]
-    vision: VisionProvider = (
-        FakeVisionProvider(vision_group.active_profile, vision_profile.model)
-        if vision_profile.protocol == "fake"
-        else OpenAICompatibleVisionProvider(vision_group.active_profile, vision_profile)
+    vision: VisionProvider = OpenAICompatibleVisionProvider(
+        vision_group.active_profile, vision_profile
     )
-    embedding: MultimodalEmbeddingProvider = (
-        FakeEmbeddingProvider(
-            embedding_group.active_profile,
-            embedding_profile.model,
-            embedding_profile.expected_dimension or 2048,
-        )
-        if embedding_profile.protocol == "fake"
-        else OpenAICompatibleEmbeddingProvider(embedding_group.active_profile, embedding_profile)
+    embedding: MultimodalEmbeddingProvider = OpenAICompatibleEmbeddingProvider(
+        embedding_group.active_profile, embedding_profile
     )
     return vision, embedding
 
@@ -148,12 +135,6 @@ def main() -> int:
 
     worker = SpawnWorkerGateway(capacity=config.queue.capacity)
     worker.start()
-    job_service = JobService(
-        job_repository,
-        worker,
-        max_attempts=config.queue.max_attempts,
-        retry_delays=tuple(config.queue.retry_delays_seconds),
-    )
     metrics = LocalSystemMetrics()
 
     app = QApplication(sys.argv)
@@ -163,7 +144,6 @@ def main() -> int:
     if not font_ready:
         logger.error("Pixel font validation failed: %s", font_diagnostic)
     engine = QQmlApplicationEngine()
-    engine.addImageProvider("mock", MockImageProvider())
     cache_dir = resolve_project_path(root, config.paths.cache_dir)
     engine.addImageProvider("thumb", CachedThumbnailProvider(cache_dir))
     catalog_repository = SqlAlchemyCatalogRepository(database.session_factory)
@@ -185,9 +165,6 @@ def main() -> int:
         job_repository=job_repository,
         image_source=LocalReadOnlyImageSource(),
         cache_dir=cache_dir,
-        prompt=files("image_index.prompts")
-        .joinpath("content-prompt-v1.txt")
-        .read_text(encoding="utf-8"),
         vision_provider=vision_provider,
         embedding_provider=embedding_provider,
     )
@@ -195,7 +172,6 @@ def main() -> int:
     view_model = AppViewModel(
         config_repository=config_repository,
         job_repository=job_repository,
-        job_service=job_service,
         worker=worker,
         metrics=metrics,
         config_path=root / "user-data/config.yaml",

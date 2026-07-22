@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -90,6 +91,37 @@ class SqlAlchemyJobRepository:
                     return _snapshot(found)
             return _snapshot(row)
 
+    def create_or_get_many(self, jobs: list[JobSnapshot]) -> list[JobSnapshot]:
+        if not jobs:
+            return []
+        ordered = list(dict.fromkeys(job.idempotency_key for job in jobs))
+        by_key = {job.idempotency_key: job for job in jobs}
+        with self._session_factory.begin() as session:
+            rows = session.scalars(select(JobRow).where(JobRow.idempotency_key.in_(ordered))).all()
+            stored = {row.idempotency_key: row for row in rows}
+            for key in ordered:
+                if key in stored:
+                    continue
+                job = by_key[key]
+                row = JobRow(
+                    id=str(job.id),
+                    image_id=job.image_id,
+                    task_type=job.task_type,
+                    feature_version=job.feature_version,
+                    idempotency_key=job.idempotency_key,
+                    state=job.state.value,
+                    progress=job.progress,
+                    attempt_count=job.attempt_count,
+                    max_attempts=job.max_attempts,
+                    error_type=job.error_type,
+                    error_message=job.error_message,
+                    updated_at=job.updated_at,
+                )
+                session.add(row)
+                stored[key] = row
+            session.flush()
+            return [_snapshot(stored[job.idempotency_key]) for job in jobs]
+
     def get(self, job_id: str) -> JobSnapshot | None:
         with self._session_factory() as session:
             row = session.get(JobRow, job_id)
@@ -143,7 +175,7 @@ class SqlAlchemyJobRepository:
             for row in rows:
                 row.state = (
                     JobState.RETRY_PENDING.value
-                    if row.attempt_count < row.max_attempts
+                    if row.task_type == "content_analysis" or row.attempt_count < row.max_attempts
                     else JobState.FAILED.value
                 )
                 row.error_type = "APP_RESTART"
@@ -152,6 +184,28 @@ class SqlAlchemyJobRepository:
                 row.updated_at = utc_now()
                 recovered.append(_snapshot(row))
         return recovered
+
+    def prepare_content_jobs(self, feature_version: str) -> int:
+        terminal = [
+            state.value for state in (JobState.COMPLETED, JobState.FAILED, JobState.CANCELLED)
+        ]
+        with self._session_factory.begin() as session:
+            result = session.execute(
+                update(JobRow)
+                .where(
+                    JobRow.task_type == "content_analysis",
+                    JobRow.feature_version != feature_version,
+                    JobRow.state.not_in(terminal),
+                )
+                .values(
+                    state=JobState.CANCELLED.value,
+                    error_type="FEATURE_SPACE_SUPERSEDED",
+                    error_message="任务所属特征空间已被替换",
+                    next_attempt_at=None,
+                    updated_at=utc_now(),
+                )
+            )
+            return int(cast(Any, result).rowcount or 0)
 
     def count_by_state(self, task_types: tuple[str, ...]) -> dict[JobState, int]:
         with self._session_factory() as session:
@@ -461,6 +515,61 @@ class SqlAlchemyCatalogRepository:
                 ),
             )
 
+    def list_analysis_sources(self, limit: int = 100000) -> list[AnalysisSource]:
+        with self._session_factory() as session:
+            rows = session.execute(
+                select(ImageRow, ImageLocationRow, ImageArtifactRow)
+                .join(ImageLocationRow, ImageLocationRow.image_id == ImageRow.id)
+                .outerjoin(ImageArtifactRow, ImageArtifactRow.image_id == ImageRow.id)
+                .where(ImageLocationRow.is_online.is_(True))
+                .order_by(
+                    ImageRow.id.asc(),
+                    ImageLocationRow.last_seen_at.desc(),
+                    ImageLocationRow.absolute_path.asc(),
+                    ImageArtifactRow.kind.asc(),
+                    ImageArtifactRow.variant.asc(),
+                )
+            ).all()
+            selected_location: dict[str, str] = {}
+            sources: dict[str, tuple[ImageRow, ImageLocationRow, list[ArtifactDescriptor]]] = {}
+            artifact_ids: dict[str, set[str]] = {}
+            for image, location, artifact in rows:
+                if image.id not in selected_location:
+                    if len(selected_location) >= limit:
+                        continue
+                    selected_location[image.id] = location.id
+                    sources[image.id] = (image, location, [])
+                    artifact_ids[image.id] = set()
+                if selected_location.get(image.id) != location.id or artifact is None:
+                    continue
+                if artifact.id in artifact_ids[image.id]:
+                    continue
+                artifact_ids[image.id].add(artifact.id)
+                sources[image.id][2].append(
+                    ArtifactDescriptor(
+                        kind=artifact.kind,
+                        variant=artifact.variant,
+                        cache_version=artifact.cache_version,
+                        relative_path=artifact.relative_path,
+                        width=artifact.width,
+                        height=artifact.height,
+                        byte_size=artifact.byte_size,
+                        content_hash=artifact.content_hash,
+                    )
+                )
+            return [
+                AnalysisSource(
+                    image_id=image.id,
+                    absolute_path=Path(location.absolute_path),
+                    media_type=image.media_type,
+                    width=image.width or 0,
+                    height=image.height or 0,
+                    frame_count=image.frame_count or 1,
+                    artifacts=tuple(artifacts),
+                )
+                for image, location, artifacts in sources.values()
+            ]
+
 
 class SqlAlchemyFeatureRepository:
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
@@ -490,6 +599,45 @@ class SqlAlchemyFeatureRepository:
                 )
             )
             return None if row is None else self._feature(row)
+
+    def get_many(self, image_ids: list[str], kind: str, space_key: str) -> dict[str, StoredFeature]:
+        if not image_ids:
+            return {}
+        with self._session_factory() as session:
+            rows = session.scalars(
+                select(FeatureRow).where(
+                    FeatureRow.image_id.in_(image_ids),
+                    FeatureRow.kind == kind,
+                    FeatureRow.version == space_key,
+                )
+            ).all()
+            return {row.image_id: self._feature(row) for row in rows}
+
+    def get_many_preferred(
+        self,
+        image_ids: list[str],
+        kind: str,
+        preferred_space_key: str,
+    ) -> dict[str, StoredFeature]:
+        if not image_ids:
+            return {}
+        with self._session_factory() as session:
+            rows = session.scalars(
+                select(FeatureRow)
+                .where(
+                    FeatureRow.image_id.in_(image_ids),
+                    FeatureRow.kind == kind,
+                )
+                .order_by(
+                    FeatureRow.image_id.asc(),
+                    case((FeatureRow.version == preferred_space_key, 0), else_=1),
+                    FeatureRow.created_at.desc(),
+                )
+            ).all()
+            selected: dict[str, StoredFeature] = {}
+            for row in rows:
+                selected.setdefault(row.image_id, self._feature(row))
+            return selected
 
     def save(self, feature: StoredFeature) -> StoredFeature:
         with self._session_factory.begin() as session:
@@ -535,6 +683,17 @@ class SqlAlchemyFeatureRepository:
                 for row in rows
             ]
 
+    def existing_image_ids(self, kind: str, space_key: str) -> set[str]:
+        with self._session_factory() as session:
+            return set(
+                session.scalars(
+                    select(FeatureRow.image_id).where(
+                        FeatureRow.kind == kind,
+                        FeatureRow.version == space_key,
+                    )
+                ).all()
+            )
+
     def begin_model_run(
         self,
         job_id: str,
@@ -574,3 +733,87 @@ class SqlAlchemyFeatureRepository:
             row.latency_ms = latency_ms
             row.error_type = error_type
             row.completed_at = utc_now()
+
+    def commit_content_result(
+        self,
+        *,
+        run_id: str,
+        latency_ms: float,
+        job_id: str,
+        feature: StoredFeature | None,
+        transitions: tuple[tuple[JobState, float | None], ...],
+        run_status: str = "COMPLETED",
+        error_type: str | None = None,
+        error_message: str | None = None,
+        retry_delay: int | None = None,
+    ) -> JobSnapshot | None:
+        with self._session_factory.begin() as session:
+            run = session.get(ModelRunRow, run_id)
+            job = session.get(JobRow, job_id)
+            if run is None:
+                return None
+            if job is None:
+                run.status = "FAILED"
+                run.latency_ms = latency_ms
+                run.error_type = "JOB_NOT_FOUND"
+                run.completed_at = utc_now()
+                return None
+            current = _snapshot(job)
+            if current.state is JobState.CANCELLED:
+                run.status = "CANCELLED"
+                run.latency_ms = latency_ms
+                run.completed_at = utc_now()
+                return current
+
+            run.status = run_status
+            run.latency_ms = latency_ms
+            run.error_type = error_type
+            run.completed_at = utc_now()
+            if feature is not None:
+                row = session.scalar(
+                    select(FeatureRow).where(
+                        FeatureRow.image_id == feature.image_id,
+                        FeatureRow.kind == feature.kind,
+                        FeatureRow.version == feature.space_key,
+                    )
+                )
+                if row is None:
+                    row = FeatureRow(
+                        id=str(uuid4()),
+                        image_id=feature.image_id,
+                        kind=feature.kind,
+                        version=feature.space_key,
+                        space_key=feature.space_key,
+                    )
+                    session.add(row)
+                row.payload_json = feature.payload
+                row.vector_blob = feature.vector_blob
+                row.dimension = feature.dimension
+                row.dtype = feature.dtype
+                row.l2_norm = feature.l2_norm
+                row.model_run_id = run_id
+
+            for index, (target, progress) in enumerate(transitions):
+                current = current.transition(
+                    target,
+                    progress=progress,
+                    error_type=error_type,
+                    error_message=error_message,
+                    retry_delay=retry_delay if index == 0 else None,
+                )
+                job.state = current.state.value
+                job.progress = current.progress
+                job.error_type = current.error_type
+                job.error_message = current.error_message
+                job.next_attempt_at = current.next_attempt_at
+                job.updated_at = current.updated_at
+                if target in {JobState.PREPROCESSING, JobState.ANNOTATING, JobState.EMBEDDING}:
+                    job.attempt_count += 1
+                    current = _snapshot(job)
+            session.flush()
+            return _snapshot(job)
+
+    def delete_stale_model_runs(self) -> int:
+        with self._session_factory.begin() as session:
+            result = session.execute(delete(ModelRunRow).where(ModelRunRow.status == "RUNNING"))
+            return int(cast(Any, result).rowcount or 0)

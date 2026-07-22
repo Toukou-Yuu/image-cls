@@ -38,12 +38,10 @@ Item {
                             id: searchField
                             objectName: "catalogSearchField"
                             Layout.fillWidth: true
+                            enabled: page.catalogMode
                             placeholderText: page.catalogMode
-                                ? "按文件名搜索已加载图片"
-                                : "搜索图片、场景或标签"
-                            onTextChanged: {
-                                if (page.catalogMode) appViewModel.setCatalogQuery(text)
-                            }
+                                ? "按文件名或已生成语义字段搜索" : "请先添加图库目录"
+                            onTextChanged: if (page.catalogMode) appViewModel.setCatalogQuery(text)
                         }
                         PixelButton {
                             objectName: "searchByImageButton"
@@ -81,115 +79,34 @@ Item {
                     }
                 }
 
-                ListView {
-                    id: demoGroupList
-                    objectName: "demoContentGroups"
+                Rectangle {
                     visible: !page.catalogMode
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    clip: true
-                    spacing: 0
-                    model: appViewModel.contentGroups
-                    boundsBehavior: Flickable.StopAtBounds
-                    keyNavigationEnabled: true
-                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-                    delegate: Item {
-                        id: groupDelegate
-                        required property var modelData
-                        width: demoGroupList.width
-                        height: 178
-
-                        Column {
-                            anchors.fill: parent
-                            spacing: 0
-                            Rectangle {
-                                width: parent.width
-                                height: 34
-                                color: PixelTheme.paper
-                                border.color: PixelTheme.ink
-                                border.width: page.px
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: 10
-                                    anchors.rightMargin: 10
-                                    spacing: 8
-                                    PixelIcon { name: "content"; width: 16; height: 16 }
-                                    PixelText { text: groupDelegate.modelData.title; font.bold: true }
-                                    PixelText {
-                                        text: "(" + groupDelegate.modelData.count.toLocaleString() + ")"
-                                        mono: true
-                                    }
-                                    Item { Layout.fillWidth: true }
-                                    PixelText {
-                                        text: "DEMO GROUP"
-                                        mono: true
-                                        font.pixelSize: PixelTheme.microSize
-                                    }
-                                }
-                            }
-                            ListView {
-                                id: demoStrip
-                                width: parent.width
-                                height: 144
-                                orientation: ListView.Horizontal
-                                clip: true
-                                spacing: 8
-                                leftMargin: 10
-                                rightMargin: 10
-                                topMargin: 7
-                                bottomMargin: 7
-                                model: groupDelegate.modelData.items
-                                boundsBehavior: Flickable.StopAtBounds
-                                ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
-
-                                delegate: Item {
-                                    id: demoThumb
-                                    required property var modelData
-                                    width: 176
-                                    height: 126
-                                    Rectangle {
-                                        id: demoFrame
-                                        anchors.fill: parent
-                                        color: PixelTheme.paper
-                                        border.color: PixelTheme.ink
-                                        border.width: appViewModel.selected.id === demoThumb.modelData.id
-                                            ? 3 * page.px : page.px
-                                        transform: Translate {
-                                            y: demoMouse.pressed && !appViewModel.reducedMotion
-                                                ? page.px : 0
-                                        }
-                                        Image {
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.top: parent.top
-                                            height: 96
-                                            anchors.margins: 3
-                                            source: demoThumb.modelData.imageUrl
-                                            sourceSize: Qt.size(352, 192)
-                                            fillMode: Image.PreserveAspectCrop
-                                            asynchronous: true
-                                            smooth: true
-                                        }
-                                        PixelText {
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.bottom: parent.bottom
-                                            anchors.margins: 5
-                                            text: demoThumb.modelData.title
-                                            mono: true
-                                            font.pixelSize: PixelTheme.microSize
-                                            elide: Text.ElideMiddle
-                                        }
-                                    }
-                                    MouseArea {
-                                        id: demoMouse
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: appViewModel.selectMockItem(demoThumb.modelData.id)
-                                    }
-                                }
-                            }
+                    color: PixelTheme.paper
+                    Column {
+                        anchors.centerIn: parent
+                        width: Math.min(420, parent.width - 48)
+                        spacing: 14
+                        PixelIcon { anchors.horizontalCenter: parent.horizontalCenter; name: "folder"; width: 30; height: 30 }
+                        PixelText {
+                            width: parent.width
+                            text: "尚未添加图库目录"
+                            horizontalAlignment: Text.AlignHCenter
+                            font.pixelSize: PixelTheme.titleSize
+                            font.bold: true
+                        }
+                        PixelText {
+                            width: parent.width
+                            text: "添加本地目录后，图片会进入预处理与内容特征队列。原图保持只读。"
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                        }
+                        PixelButton {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: "添加图库目录"
+                            iconName: "folder"
+                            onClicked: appViewModel.chooseWatchRoot()
                         }
                     }
                 }
@@ -205,12 +122,7 @@ Item {
                         anchors.leftMargin: 10
                         anchors.rightMargin: 10
                         spacing: 10
-                        PixelIcon {
-                            name: "content"
-                            foreground: PixelTheme.paper
-                            width: 16
-                            height: 16
-                        }
+                        PixelIcon { name: "content"; foreground: PixelTheme.paper; width: 16; height: 16 }
                         PixelText {
                             text: appViewModel.searchActive ? "以图搜图" : "内容特征"
                             tone: "inverse"
@@ -220,29 +132,20 @@ Item {
                             tone: "inverse"
                             mono: true
                             text: appViewModel.searchActive
-                                ? "状态 " + appViewModel.searchStatus
-                                    + " / 结果 " + catalogGrid.count
-                                    + " / 可拖入外部图片查询"
-                                : catalogStatusHeader.width < 850
-                                ? "文件 " + appViewModel.ingestionStatus.discovered
+                                ? "状态 " + appViewModel.searchStatus + " / 结果 " + catalogGrid.count
+                                : "文件 " + appViewModel.ingestionStatus.discovered
                                     + " / 就绪 " + appViewModel.ingestionStatus.readyLocations
                                     + " / 排队 " + (appViewModel.ingestionStatus.retryPending
                                         + appViewModel.ingestionStatus.stabilizing)
-                                : "文件 " + appViewModel.ingestionStatus.discovered
-                                    + "  /  就绪 " + appViewModel.ingestionStatus.readyLocations
-                                    + "  /  排队 " + (appViewModel.ingestionStatus.retryPending
-                                        + appViewModel.ingestionStatus.stabilizing)
-                                    + "  /  处理中 " + appViewModel.ingestionStatus.preprocessing
-                                    + "  /  唯一 " + appViewModel.ingestionStatus.uniqueImages
+                                    + " / 处理中 " + appViewModel.ingestionStatus.preprocessing
                         }
                         Item { Layout.fillWidth: true }
                         PixelText {
-                            visible: catalogStatusHeader.width >= 1100
                             tone: "inverse"
                             mono: true
                             font.pixelSize: PixelTheme.microSize
-                            text: "重复图片 " + appViewModel.ingestionStatus.duplicateLocations
-                                + "  失败 " + appViewModel.ingestionStatus.failed
+                            text: "唯一 " + appViewModel.ingestionStatus.uniqueImages
+                                + " / 失败 " + appViewModel.ingestionStatus.failed
                         }
                     }
                 }
@@ -254,27 +157,20 @@ Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
-                    model: appViewModel.searchActive
-                        ? appViewModel.searchModel : appViewModel.galleryModel
-                    readonly property real desiredWidth: appViewModel.galleryDensity === "compact"
-                        ? 154 : 208
+                    model: appViewModel.searchActive ? appViewModel.searchModel : appViewModel.galleryModel
+                    readonly property real desiredWidth: appViewModel.galleryDensity === "compact" ? 154 : 208
                     readonly property int columns: Math.max(1, Math.floor(width / desiredWidth))
                     cellWidth: Math.floor(width / columns)
-                    cellHeight: appViewModel.galleryDensity === "compact"
-                        ? 138 : Math.round((cellWidth - 10) * 0.72) + 30
+                    cellHeight: appViewModel.galleryDensity === "compact" ? 138 : Math.round((cellWidth - 10) * 0.72) + 30
                     cacheBuffer: height * 2
                     boundsBehavior: Flickable.StopAtBounds
                     keyNavigationEnabled: true
-                    keyNavigationWraps: false
                     activeFocusOnTab: true
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                     onContentYChanged: {
-                        if (contentY + height >= contentHeight - cellHeight * 2)
-                            appViewModel.loadNextCatalogPage()
+                        if (contentY + height >= contentHeight - cellHeight * 2) appViewModel.loadNextCatalogPage()
                     }
-                    Keys.onReturnPressed: {
-                        if (currentItem) appViewModel.selectMockItem(currentItem.itemId)
-                    }
+                    Keys.onReturnPressed: if (currentItem) appViewModel.selectItem(currentItem.itemId)
 
                     delegate: Item {
                         id: catalogThumb
@@ -283,34 +179,25 @@ Item {
                         required property string itemId
                         required property string title
                         required property string imageUrl
-                        required property real similarity
                         width: catalogGrid.cellWidth
                         height: catalogGrid.cellHeight
-
                         Rectangle {
-                            id: catalogFrame
                             anchors.fill: parent
                             anchors.margins: 5
                             color: PixelTheme.paper
                             border.color: PixelTheme.ink
-                            border.width: appViewModel.selected.id === catalogThumb.itemId
-                                ? 3 * page.px : page.px
-                            transform: Translate {
-                                y: catalogMouse.pressed && !appViewModel.reducedMotion
-                                    ? page.px : 0
-                            }
+                            border.width: appViewModel.selected.id === catalogThumb.itemId ? 3 * page.px : page.px
                             Image {
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.top: parent.top
                                 anchors.bottom: titleBar.top
-                                anchors.margins: appViewModel.selected.id === catalogThumb.itemId ? 5 : 3
+                                anchors.margins: 3
                                 source: catalogThumb.imageUrl
                                 sourceSize: Qt.size(256, 256)
                                 fillMode: Image.PreserveAspectCrop
                                 asynchronous: true
                                 smooth: true
-                                mipmap: true
                             }
                             Rectangle {
                                 id: titleBar
@@ -334,13 +221,12 @@ Item {
                             }
                         }
                         MouseArea {
-                            id: catalogMouse
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 catalogGrid.currentIndex = catalogThumb.index
                                 catalogGrid.forceActiveFocus()
-                                appViewModel.selectMockItem(catalogThumb.itemId)
+                                appViewModel.selectItem(catalogThumb.itemId)
                             }
                         }
                     }
@@ -359,8 +245,7 @@ Item {
                             : appViewModel.searchStatus === "EMPTY"
                                 ? "当前特征空间没有可显示的相似图片"
                             : appViewModel.ingestionStatus.discovered > 0
-                            ? "图片正在进入预处理队列…"
-                            : "监听目录中尚未发现支持的图片"
+                                ? "图片正在进入处理队列…" : "监听目录中尚未发现支持的图片"
                         mono: true
                     }
 
@@ -382,12 +267,7 @@ Item {
                             opacity: 0.92
                             border.color: PixelTheme.ink
                             border.width: 3 * page.px
-                            PixelText {
-                                anchors.centerIn: parent
-                                text: "释放图片开始临时以图搜图"
-                                font.bold: true
-                                mono: true
-                            }
+                            PixelText { anchors.centerIn: parent; text: "释放图片开始临时以图搜图"; font.bold: true; mono: true }
                         }
                     }
                 }

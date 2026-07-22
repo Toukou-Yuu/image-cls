@@ -12,6 +12,8 @@ from typing import Any, cast
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pyrate_limiter import Duration, Limiter, Rate
+from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential
 
 from image_index.application.config import ProviderProfile
 from image_index.application.dto import (
@@ -76,7 +78,11 @@ class _RequestGate:
         self._profile = profile
         self._semaphore = threading.BoundedSemaphore(profile.max_concurrency)
         self._lock = threading.Lock()
-        self._recent: list[float] = []
+        self._limiter = (
+            Limiter(Rate(profile.requests_per_minute, Duration.MINUTE))
+            if profile.requests_per_minute
+            else None
+        )
         self._failures = 0
         self._opened_at: float | None = None
 
@@ -92,17 +98,14 @@ class _RequestGate:
                     )
                 self._opened_at = None
                 self._failures = 0
-            rpm = self._profile.requests_per_minute
-            if rpm:
-                self._recent = [stamp for stamp in self._recent if now - stamp < 60.0]
-                if len(self._recent) >= rpm:
-                    wait = max(0.0, 60.0 - (now - self._recent[0]))
-                    raise ProviderError(
-                        ProviderErrorType.RATE_LIMIT,
-                        f"Provider client rate limit reached; retry after {wait:.2f}s",
-                        retryable=True,
-                    )
-                self._recent.append(now)
+        if self._limiter is not None:
+            acquired = self._limiter.try_acquire("provider", blocking=False)
+            if acquired is not True:
+                raise ProviderError(
+                    ProviderErrorType.RATE_LIMIT,
+                    "Provider client rate limit reached",
+                    retryable=True,
+                )
         self._semaphore.acquire()
 
     def leave(self, error: ProviderError | None) -> None:
@@ -127,8 +130,7 @@ class _OpenAIClient:
         )
 
     def post(self, endpoint: str, default: str, payload: dict[str, Any]) -> dict[str, Any]:
-        last: ProviderError | None = None
-        for attempt in range(self.profile.retry_attempts):
+        def request_once() -> dict[str, Any]:
             entered = False
             try:
                 self._gate.enter()
@@ -181,27 +183,34 @@ class _OpenAIClient:
                     )
                 self._gate.leave(None)
                 return cast(dict[str, Any], body)
-            except httpx.TimeoutException:
-                last = ProviderError(
+            except httpx.TimeoutException as error:
+                mapped = ProviderError(
                     ProviderErrorType.TIMEOUT, "Provider request timed out", retryable=True
                 )
                 if entered:
-                    self._gate.leave(last)
-            except httpx.HTTPError:
-                last = ProviderError(
+                    self._gate.leave(mapped)
+                raise mapped from error
+            except httpx.HTTPError as error:
+                mapped = ProviderError(
                     ProviderErrorType.UNREACHABLE, "Unable to connect to Provider", retryable=True
                 )
                 if entered:
-                    self._gate.leave(last)
+                    self._gate.leave(mapped)
+                raise mapped from error
             except ProviderError as error:
-                last = error
                 if entered:
                     self._gate.leave(error)
-            if not last.retryable or attempt + 1 >= self.profile.retry_attempts:
-                raise last
-            time.sleep(0.25 * (2**attempt))
-        assert last is not None
-        raise last
+                raise
+
+        retrying = Retrying(
+            stop=stop_after_attempt(self.profile.retry_attempts),
+            wait=wait_exponential(multiplier=0.25, min=0.25, max=4.0),
+            retry=retry_if_exception(
+                lambda error: isinstance(error, ProviderError) and error.retryable
+            ),
+            reraise=True,
+        )
+        return retrying(request_once)
 
 
 class OpenAICompatibleProbe:
@@ -211,8 +220,6 @@ class OpenAICompatibleProbe:
         self.profile = profile
 
     def check(self) -> ProviderHealth:
-        if self.profile.protocol == "fake":
-            return ProviderHealth(ok=True, message="FAKE PROVIDER READY", latency_ms=0.0)
         url = self.profile.base_url.rstrip("/") + self.profile.endpoint_overrides.get(
             "models", "/models"
         )

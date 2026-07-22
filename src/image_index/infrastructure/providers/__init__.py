@@ -7,10 +7,7 @@ from image_index.infrastructure.providers.openai_compatible import (
 
 __all__ = [
     "CONTENT_JSON_SCHEMA",
-    "FakeEmbeddingProvider",
-    "FakeVisionProvider",
     "OpenAICompatibleEmbeddingProvider",
     "OpenAICompatibleProbe",
     "OpenAICompatibleVisionProvider",
 ]
-from image_index.infrastructure.providers.fake import FakeEmbeddingProvider, FakeVisionProvider

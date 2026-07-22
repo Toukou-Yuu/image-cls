@@ -27,7 +27,6 @@ def test_openai_compatible_probe_uses_models_endpoint() -> None:
     thread.start()
     try:
         profile = ProviderProfile(
-            protocol="openai_compatible",
             base_url=f"http://127.0.0.1:{server.server_port}/v1",
             api_key="local-secret",
             model="demo",
@@ -38,9 +37,3 @@ def test_openai_compatible_probe_uses_models_endpoint() -> None:
     finally:
         server.shutdown()
         thread.join(timeout=2)
-
-
-def test_fake_provider_never_performs_network_io() -> None:
-    result = OpenAICompatibleProbe(ProviderProfile(protocol="fake", model="fake")).check()
-    assert result.ok
-    assert result.latency_ms == 0.0

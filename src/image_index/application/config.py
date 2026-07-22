@@ -14,8 +14,6 @@ class StrictModel(BaseModel):
 
 class AppSettings(StrictModel):
     locale: str = "zh_CN"
-    demo_mode: bool = True
-    demo_seed: int = 20260718
 
 
 class WatchedRootConfig(StrictModel):
@@ -146,7 +144,6 @@ class QueueSettings(StrictModel):
 
 
 class ProviderProfile(StrictModel):
-    protocol: Literal["fake", "openai_compatible"] = "openai_compatible"
     base_url: str = ""
     api_key: str = ""
     model: str = ""
@@ -164,7 +161,7 @@ class ProviderProfile(StrictModel):
 
 
 class ProviderGroup(StrictModel):
-    active_profile: str = "fake"
+    active_profile: str
     profiles: dict[str, ProviderProfile]
 
     @field_validator("profiles")
@@ -177,8 +174,20 @@ class ProviderGroup(StrictModel):
 
 class ProvidersSettings(StrictModel):
     pause_all_remote: bool = True
+    max_total_concurrency: int = Field(default=2, ge=1, le=16)
     vision: ProviderGroup
     embedding: ProviderGroup
+
+
+class ContentAnalysisSettings(StrictModel):
+    prompt: str = Field(min_length=64, max_length=32768)
+
+    @field_validator("prompt", mode="before")
+    @classmethod
+    def normalize_prompt(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        return value.replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
 class ClusteringSettings(StrictModel):
@@ -201,7 +210,7 @@ class PrivacySettings(StrictModel):
 
 
 class AppConfig(StrictModel):
-    schema_version: Literal[3] = 3
+    schema_version: Literal[5] = 5
     app: AppSettings
     paths: PathSettings
     ui: UiSettings
@@ -209,6 +218,7 @@ class AppConfig(StrictModel):
     ingestion: IngestionSettings
     queue: QueueSettings
     providers: ProvidersSettings
+    content_analysis: ContentAnalysisSettings
     clustering: ClusteringSettings
     logging: LoggingSettings
     privacy: PrivacySettings

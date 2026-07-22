@@ -15,12 +15,9 @@ from image_index.application.worker_protocol import (
     PreprocessResult,
     PreprocessStarted,
     WorkControl,
-    WorkFailure,
-    WorkRequest,
-    WorkResult,
     WorkSubmissionStatus,
 )
-from image_index.worker.process import fake_worker_main
+from image_index.worker.process import preprocess_worker_main
 
 
 class SpawnWorkerGateway:
@@ -39,22 +36,21 @@ class SpawnWorkerGateway:
         if self._process is not None and self._process.is_alive():
             return
         self._process = self._context.Process(
-            target=fake_worker_main,
+            target=preprocess_worker_main,
             args=(self._requests, self._events, self._controls),
-            name="image-index-fake-worker",
+            name="image-index-preprocess-worker",
             daemon=True,
         )
         self._process.start()
 
     def submit(self, request: object) -> WorkSubmissionStatus:
-        if not isinstance(request, (WorkRequest, PreprocessRequest)):
-            raise TypeError("SpawnWorkerGateway accepts typed work requests only")
+        if not isinstance(request, PreprocessRequest):
+            raise TypeError("SpawnWorkerGateway accepts PreprocessRequest only")
         try:
             self._requests.put_nowait(request)
         except queue.Full:
             return WorkSubmissionStatus.BACKPRESSURE
-        if isinstance(request, PreprocessRequest):
-            self._timeouts[request.job_id] = request.options.timeout_seconds
+        self._timeouts[request.job_id] = request.options.timeout_seconds
         return WorkSubmissionStatus.ACCEPTED
 
     def cancel(self, job_id: str) -> None:
@@ -71,7 +67,7 @@ class SpawnWorkerGateway:
                 self._active_job_id = event.job_id
                 self._active_started_at = time.monotonic()
                 self._active_timeout = self._timeouts.get(event.job_id)
-            elif isinstance(event, (PreprocessResult, PreprocessFailure, WorkResult, WorkFailure)):
+            elif isinstance(event, (PreprocessResult, PreprocessFailure)):
                 if getattr(event, "job_id", None) == self._active_job_id:
                     active_job_id = self._active_job_id
                     if active_job_id is not None:

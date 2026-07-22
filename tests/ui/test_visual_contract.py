@@ -4,33 +4,17 @@ import re
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSize, QUrl
+from PySide6.QtCore import QCoreApplication, QUrl
 from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtQuick import QQuickItem
 
 from image_index.bootstrap import _load_fonts
-from image_index.ui.mock_image_provider import MockImageProvider
 
 
 @pytest.mark.ui
 def test_bundled_pixel_fonts_are_exact_matches(qapp: object, project_root: Path) -> None:
     ready, diagnostic = _load_fonts(project_root)
     assert ready, diagnostic
-
-
-@pytest.mark.ui
-def test_mock_thumbnails_preserve_full_colour(qapp: object) -> None:
-    provider = MockImageProvider()
-    for index in range(24):
-        actual_size = QSize()
-        image = provider.requestImage(str(index), actual_size, QSize(96, 64))
-        assert actual_size == QSize(96, 64)
-        colors = {
-            image.pixelColor(x, y).getRgb()[:3]
-            for y in range(image.height())
-            for x in range(image.width())
-        }
-        assert len(colors) > 16
-        assert any(red != green or green != blue for red, green, blue in colors)
 
 
 def test_qml_palette_contains_only_black_and_white(project_root: Path) -> None:
@@ -65,3 +49,26 @@ def test_pixel_grid_helpers_map_to_physical_pixels(
         assert probe.property("aligned") == pytest.approx(3.2)
     finally:
         probe.deleteLater()
+
+
+@pytest.mark.ui
+def test_pixel_pattern_has_constant_visual_object_count(
+    qapp: object,
+    project_root: Path,
+) -> None:
+    qml_dir = project_root / "src/image_index/ui/qml"
+    engine = QQmlEngine()
+    component = QQmlComponent(engine)
+    component.setData(
+        b'import QtQuick\nimport "components"\n'
+        b"PixelPattern { width: 1410; height: 108 }",
+        QUrl.fromLocalFile(str(qml_dir / "PixelPatternProbe.qml")),
+    )
+    pattern = component.create()
+    assert isinstance(pattern, QQuickItem), [error.toString() for error in component.errors()]
+    try:
+        QCoreApplication.processEvents()
+        assert len(pattern.childItems()) == 1
+        assert len(pattern.findChildren(QQuickItem)) < 10
+    finally:
+        pattern.deleteLater()

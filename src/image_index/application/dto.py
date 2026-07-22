@@ -152,3 +152,9 @@ class RemoteActivity:
         if self.total_requests <= 0:
             return 0.0
         return min(1.0, max(0.0, self.completed_requests / self.total_requests))
+
+
+@dataclass(frozen=True, slots=True)
+class ContentAnalysisEvent:
+    kind: str
+    image_id: str | None = None

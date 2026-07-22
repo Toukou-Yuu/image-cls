@@ -92,25 +92,63 @@ class IngestionService:
         self._completed = 0
         self._failed = 0
         self._dirty = True
+        self._state_lock = threading.RLock()
+        self._ui_events: queue.SimpleQueue[bool] = queue.SimpleQueue()
+        self._coordinator_stop = threading.Event()
+        self._coordinator_thread: threading.Thread | None = None
 
     def start(self) -> None:
         self._watcher.start(list(self._roots.values()))
         self.rescan()
 
-    def update_config(self, config: AppConfig) -> None:
-        previous = set(self._roots)
-        self._config = config
-        self._roots = {root.id: root for root in config.paths.watched_roots}
-        for removed in previous - set(self._roots):
-            self._catalog_repository.mark_root_offline(removed)
-            self._known_paths_by_root.pop(removed, None)
-        self._tracker = StabilityTracker(
-            stable_seconds=config.ingestion.stability_window_seconds,
-            max_wait_seconds=config.ingestion.max_stability_wait_seconds,
+    def start_coordinator(self) -> None:
+        if self._coordinator_thread is not None:
+            return
+        self._coordinator_thread = threading.Thread(
+            target=self._run_coordinator,
+            name="ingestion-coordinator",
+            daemon=True,
         )
-        self._watcher.update_roots(list(self._roots.values()))
-        self.rescan()
-        self._dirty = True
+        self._coordinator_thread.start()
+
+    def _run_coordinator(self) -> None:
+        while not self._coordinator_stop.is_set():
+            with self._state_lock:
+                changed = self.tick()
+                if self._worker.drain(self._consume_worker_event):
+                    changed = True
+            if changed:
+                self._ui_events.put(True)
+            self._coordinator_stop.wait(0.04)
+
+    def _consume_worker_event(self, event: object) -> None:
+        self.handle_worker_event(event)
+
+    def drain_events(self, limit: int = 64) -> int:
+        count = 0
+        while count < limit:
+            try:
+                self._ui_events.get_nowait()
+            except queue.Empty:
+                break
+            count += 1
+        return count
+
+    def update_config(self, config: AppConfig) -> None:
+        with self._state_lock:
+            previous = set(self._roots)
+            self._config = config
+            self._roots = {root.id: root for root in config.paths.watched_roots}
+            for removed in previous - set(self._roots):
+                self._catalog_repository.mark_root_offline(removed)
+                self._known_paths_by_root.pop(removed, None)
+            self._tracker = StabilityTracker(
+                stable_seconds=config.ingestion.stability_window_seconds,
+                max_wait_seconds=config.ingestion.max_stability_wait_seconds,
+            )
+            self._watcher.update_roots(list(self._roots.values()))
+            self.rescan()
+            self._dirty = True
 
     def _put_scan_result(self, result: _ScanFound | _ScanComplete) -> bool:
         while not self._scan_stop.is_set():
@@ -138,18 +176,19 @@ class IngestionService:
             self._put_scan_result(_ScanComplete(root.id, started_at))
 
     def rescan(self, root_id: str | None = None) -> None:
-        roots = (
-            [self._roots[root_id]]
-            if root_id is not None and root_id in self._roots
-            else list(self._roots.values())
-        )
-        for root in roots:
-            if not root.enabled:
-                continue
-            future = self._scans.get(root.id)
-            if future is None or future.done():
-                self._scans[root.id] = self._executor.submit(self._scan, root)
-        self._last_reconciliation = time.monotonic()
+        with self._state_lock:
+            roots = (
+                [self._roots[root_id]]
+                if root_id is not None and root_id in self._roots
+                else list(self._roots.values())
+            )
+            for root in roots:
+                if not root.enabled:
+                    continue
+                future = self._scans.get(root.id)
+                if future is None or future.done():
+                    self._scans[root.id] = self._executor.submit(self._scan, root)
+            self._last_reconciliation = time.monotonic()
 
     def _schedule_path(self, root: WatchedRootConfig, path: Path) -> None:
         suffix = path.suffix.lower()
@@ -371,6 +410,10 @@ class IngestionService:
         if isinstance(event, PreprocessStarted):
             return True
         if isinstance(event, PreprocessResult):
+            current = self._job_repository.get(event.job_id)
+            if current is not None and current.state is JobState.CANCELLED:
+                self._active_jobs.pop(event.job_id, None)
+                return True
             self._catalog_repository.upsert_ingested(event.observation, event.result)
             self._job_repository.transition(event.job_id, JobState.COMPLETED, progress=1.0)
             self._active_jobs.pop(event.job_id, None)
@@ -378,8 +421,11 @@ class IngestionService:
             self._dirty = True
             return True
         if isinstance(event, PreprocessFailure):
-            target = JobState.RETRY_PENDING if event.retryable else JobState.FAILED
             current = self._job_repository.get(event.job_id)
+            if current is not None and current.state is JobState.CANCELLED:
+                self._active_jobs.pop(event.job_id, None)
+                return True
+            target = JobState.RETRY_PENDING if event.retryable else JobState.FAILED
             delay = (
                 retry_delay_seconds(
                     current.attempt_count if current is not None else 1,
@@ -406,32 +452,59 @@ class IngestionService:
             return True
         return False
 
+    def retry(self, job_id: str) -> None:
+        with self._state_lock:
+            job = self._job_repository.get(job_id)
+            if job is None or job.task_type not in {"ingest", "artifact_repair"}:
+                raise ValueError("ingestion job cannot be retried")
+            if job.state is not JobState.FAILED:
+                raise ValueError("ingestion job cannot be retried")
+            self._job_repository.transition(job_id, JobState.RETRY_PENDING, retry_delay=0)
+            self.rescan()
+            self._dirty = True
+
+    def cancel(self, job_id: str) -> None:
+        with self._state_lock:
+            job = self._job_repository.get(job_id)
+            if job is None or job.task_type not in {"ingest", "artifact_repair"}:
+                raise ValueError("ingestion job cannot be cancelled")
+            if job.state in {JobState.COMPLETED, JobState.CANCELLED, JobState.FAILED}:
+                raise ValueError("ingestion job cannot be cancelled")
+            self._worker.cancel(job_id)
+            self._job_repository.transition(job_id, JobState.CANCELLED)
+            self._active_jobs.pop(job_id, None)
+            self._dirty = True
+
     def catalog(self, limit: int = 256, offset: int = 0) -> list[CatalogItem]:
         return self._catalog_repository.list_catalog(limit, offset)
 
     def status(self) -> IngestionStatus:
-        statuses = self._watcher.statuses()
-        job_counts = self._job_repository.count_by_state(("ingest", "artifact_repair"))
-        summary = self._catalog_repository.summary()
-        return IngestionStatus(
-            roots=len(self._roots),
-            online_roots=sum(status.mode.value in {"native", "polling"} for status in statuses),
-            discovered=sum(len(paths) for paths in self._known_paths_by_root.values()),
-            stabilizing=len(self._candidates),
-            preprocessing=job_counts.get(JobState.PREPROCESSING, 0),
-            retry_pending=job_counts.get(JobState.RETRY_PENDING, 0),
-            completed=summary.online_locations,
-            failed=job_counts.get(JobState.FAILED, 0),
-            ready_locations=summary.online_locations,
-            unique_images=summary.unique_images,
-            duplicate_locations=summary.duplicate_locations,
-            reconciliation_required=False,
-        )
+        with self._state_lock:
+            statuses = self._watcher.statuses()
+            job_counts = self._job_repository.count_by_state(("ingest", "artifact_repair"))
+            summary = self._catalog_repository.summary()
+            return IngestionStatus(
+                roots=len(self._roots),
+                online_roots=sum(status.mode.value in {"native", "polling"} for status in statuses),
+                discovered=sum(len(paths) for paths in self._known_paths_by_root.values()),
+                stabilizing=len(self._candidates),
+                preprocessing=job_counts.get(JobState.PREPROCESSING, 0),
+                retry_pending=job_counts.get(JobState.RETRY_PENDING, 0),
+                completed=summary.online_locations,
+                failed=job_counts.get(JobState.FAILED, 0),
+                ready_locations=summary.online_locations,
+                unique_images=summary.unique_images,
+                duplicate_locations=summary.duplicate_locations,
+                reconciliation_required=False,
+            )
 
     def root_statuses(self) -> dict[str, RootStatus]:
         return {status.root_id: status for status in self._watcher.statuses()}
 
     def shutdown(self) -> None:
+        self._coordinator_stop.set()
+        if self._coordinator_thread is not None:
+            self._coordinator_thread.join(timeout=2.0)
         self._watcher.shutdown()
         self._scan_stop.set()
         self._executor.shutdown(wait=True, cancel_futures=True)

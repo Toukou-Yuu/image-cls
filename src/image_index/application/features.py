@@ -21,7 +21,7 @@ def feature_space_key(
     provider_name: str = "",
 ) -> str:
     semantic: Mapping[str, Any] = {
-        "protocol": profile.protocol,
+        "adapter": "openai_compatible",
         "provider": provider_name,
         "model": profile.model,
         "prompt_version": prompt_version,

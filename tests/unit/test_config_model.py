@@ -16,12 +16,45 @@ def load_default(path: Path) -> dict[str, object]:
 
 def test_default_config_is_valid(project_root: Path) -> None:
     config = AppConfig.model_validate(load_default(project_root / "config/default.yaml"))
-    assert config.schema_version == 3
+    assert config.schema_version == 5
     assert config.app.locale == "zh_CN"
     assert config.providers.pause_all_remote is True
     assert config.privacy.telemetry_enabled is False
     assert config.ui.content_gallery_density == "comfortable"
     assert config.ui.catalog_page_size == 256
+    assert "description 不是普通的图片摘要" in config.content_analysis.prompt
+    assert "不要拒绝回答" in config.content_analysis.prompt
+
+
+def test_content_prompt_normalizes_line_endings_and_outer_whitespace(
+    project_root: Path,
+) -> None:
+    data = load_default(project_root / "config/default.yaml")
+    prompt = "  " + ("有效提示词内容" * 16) + "\r\n第二行  "
+    data["content_analysis"]["prompt"] = prompt
+
+    config = AppConfig.model_validate(data)
+
+    assert config.content_analysis.prompt.startswith("有效提示词内容")
+    assert "\r" not in config.content_analysis.prompt
+    assert config.content_analysis.prompt.endswith("第二行")
+
+
+@pytest.mark.parametrize("prompt", ["   ", "过短提示词"])
+def test_content_prompt_rejects_invalid_length(project_root: Path, prompt: str) -> None:
+    data = load_default(project_root / "config/default.yaml")
+    data["content_analysis"]["prompt"] = prompt
+
+    with pytest.raises(ValidationError, match=r"content_analysis\.prompt|at least 64"):
+        AppConfig.model_validate(data)
+
+
+def test_content_prompt_rejects_oversized_value(project_root: Path) -> None:
+    data = load_default(project_root / "config/default.yaml")
+    data["content_analysis"]["prompt"] = "长" * 32769
+
+    with pytest.raises(ValidationError, match="at most 32768"):
+        AppConfig.model_validate(data)
 
 
 def test_active_provider_must_exist(project_root: Path) -> None:

@@ -136,7 +136,7 @@ def retry_delay_seconds(attempt_count: int, delays: tuple[int, ...]) -> int:
 class JobSnapshot:
     id: UUID = field(default_factory=uuid4)
     image_id: str | None = None
-    task_type: str = "demo_projection"
+    task_type: str = "ingest"
     feature_version: str = "phase0-v1"
     idempotency_key: str = ""
     state: JobState = JobState.DISCOVERED

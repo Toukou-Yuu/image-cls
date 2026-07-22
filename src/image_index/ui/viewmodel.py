@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import mimetypes
 import tempfile
@@ -22,7 +23,11 @@ from PySide6.QtCore import (
     Slot,
 )
 
-from image_index.application.config import AppConfig, WatchedRootConfig
+from image_index.application.config import (
+    AppConfig,
+    ContentAnalysisSettings,
+    WatchedRootConfig,
+)
 from image_index.application.dto import ImagePayload, SearchHit
 from image_index.application.ports import (
     ConfigRepository,
@@ -35,10 +40,10 @@ from image_index.application.ports import (
     WorkerGateway,
 )
 from image_index.application.services import (
+    PROMPT_VERSION,
     ContentAnalysisService,
     ExactImageSearchService,
     IngestionService,
-    JobService,
 )
 from image_index.application.worker_protocol import PreprocessOptions
 from image_index.domain.jobs import JobSnapshot, JobState
@@ -46,7 +51,7 @@ from image_index.domain.models import SystemStatus
 from image_index.infrastructure.config import ConfigLoadError
 from image_index.infrastructure.filesystem.preprocessing import preprocess_image
 from image_index.infrastructure.metrics import windows_reduced_motion
-from image_index.ui.models import GalleryListModel
+from image_index.ui.models import GalleryListModel, ReviewListModel
 
 LOGGER = logging.getLogger(__name__)
 
@@ -102,7 +107,6 @@ class AppViewModel(QObject):
     currentPageChanged = Signal()
     selectedChanged = Signal()
     statusChanged = Signal()
-    jobsChanged = Signal()
     configChanged = Signal()
     configIssuesChanged = Signal()
     toastChanged = Signal()
@@ -117,7 +121,6 @@ class AppViewModel(QObject):
         *,
         config_repository: ConfigRepository,
         job_repository: JobRepository,
-        job_service: JobService,
         worker: WorkerGateway,
         metrics: SystemMetrics,
         config_path: Path,
@@ -133,7 +136,6 @@ class AppViewModel(QObject):
         super().__init__()
         self._config_repository = config_repository
         self._job_repository = job_repository
-        self._job_service = job_service
         self._worker = worker
         self._config_path = config_path
         self._font_diagnostic = font_diagnostic
@@ -159,9 +161,9 @@ class AppViewModel(QObject):
         self._toast = (
             "本地图库已就绪 / READ ONLY"
             if self._config.paths.watched_roots
-            else "系统已就绪 / DEMO MODE"
+            else "系统已就绪 / 请添加图库目录"
         )
-        self._gallery_records = self._build_gallery_records()
+        self._gallery_records: list[dict[str, Any]] = []
         self._gallery_model = GalleryListModel(self._gallery_records)
         self._catalog_records: list[dict[str, Any]] = []
         self._catalog_query = ""
@@ -198,11 +200,21 @@ class AppViewModel(QObject):
             "uniqueImages": 0,
             "duplicateLocations": 0,
         }
-        self._content_groups = self._build_content_groups()
-        self._style_cards = self._build_style_cards()
-        self._cluster_cards = self._build_cluster_cards()
-        self._review_items: list[dict[str, Any]] = []
-        self._select_record(self._gallery_records[0])
+        self._review_model = ReviewListModel()
+        self._selected: dict[str, Any] = {
+            "id": "",
+            "title": "未选择图片",
+            "summary": "添加图库目录后，可在这里查看真实图片内容特征。",
+            "imageUrl": "",
+            "tags": [],
+            "similarity": 0.0,
+            "source": "",
+        }
+        self._pending_catalog_updates: set[str] = set()
+        self._jobs_refresh_pending = False
+        self._catalog_refresh_pending = False
+        self._pending_content_event_count = 0
+        self._last_coalesced_refresh = perf_counter()
 
         self._worker_timer = QTimer(self)
         self._worker_timer.setInterval(40)
@@ -222,81 +234,10 @@ class AppViewModel(QObject):
         self._refresh_jobs()
         if self._ingestion_service is not None:
             self._ingestion_service.start()
+            self._ingestion_service.start_coordinator()
             self._refresh_catalog()
-
-    def _build_gallery_records(self) -> list[dict[str, Any]]:
-        themes = ["雨夜街景", "群像与舞台", "远山与湖面", "平面构成", "室内光影", "机械细节"]
-        records: list[dict[str, Any]] = []
-        for index in range(1000):
-            theme = themes[index % len(themes)]
-            similarity = 0.72 + ((index * 37) % 270) / 1000
-            records.append(
-                {
-                    "id": f"mock-{index:04d}",
-                    "title": f"样本 {index + 1:04d}",
-                    "subtitle": theme,
-                    "imageUrl": f"image://mock/{index % 24}",
-                    "group": theme,
-                    "similarity": min(similarity, 0.99),
-                    "tags": [theme, "模拟数据", f"构图-{index % 5 + 1}"],
-                }
-            )
-        return records
-
-    def _build_content_groups(self) -> list[dict[str, Any]]:
-        titles = ["雨夜与霓虹", "多人场景", "自然远景", "图形设计", "室内叙事", "机械主题"]
-        groups: list[dict[str, Any]] = []
-        for group_index, title in enumerate(titles):
-            items = [
-                self._gallery_records[group_index + offset * len(titles)] for offset in range(18)
-            ]
-            groups.append(
-                {
-                    "id": f"group-{group_index}",
-                    "title": title,
-                    "count": 120 + group_index * 37,
-                    "items": items,
-                }
-            )
-        return groups
-
-    def _build_style_cards(self) -> list[dict[str, Any]]:
-        names = [
-            "硬边赛璐珞",
-            "颗粒厚涂",
-            "低饱和水彩",
-            "复古网点",
-            "几何平涂",
-            "高反差摄影",
-            "铅笔速写",
-            "柔光插画",
-            "黑色电影",
-            "版画肌理",
-            "霓虹像素",
-            "极简留白",
-        ]
-        return [
-            {
-                "id": f"style-{index}",
-                "title": name,
-                "count": 42 + index * 17,
-                "imageUrl": f"image://mock/{index + 6}",
-                "traits": ["笔触", "色彩", "材质"],
-            }
-            for index, name in enumerate(names)
-        ]
-
-    def _build_cluster_cards(self) -> list[dict[str, Any]]:
-        return [
-            {
-                "id": f"cluster-{index:02d}",
-                "title": "噪声池" if index == 15 else f"簇 // {index + 1:02d}",
-                "count": 19 + (index * 31) % 184,
-                "density": 0.54 + (index % 7) * 0.06,
-                "imageUrls": [f"image://mock/{(index * 3 + offset) % 24}" for offset in range(4)],
-            }
-            for index in range(16)
-        ]
+        if self._content_analysis_service is not None:
+            self._content_analysis_service.start()
 
     def _select_record(self, record: dict[str, Any]) -> None:
         local_path = record.get("absolutePath")
@@ -306,9 +247,9 @@ class AppViewModel(QObject):
             "summary": record.get("summary")
             or f"{record['group']}；强调场景与主题表达，不绑定具体人物。",
             "imageUrl": record["imageUrl"],
-            "tags": record.get("tags", [record["group"], "模拟数据"]),
-            "similarity": record.get("similarity", 0.88),
-            "source": local_path or "DEMO DATA / NO FILE IO",
+            "tags": record.get("tags", [record["group"]]),
+            "similarity": record.get("similarity", 0.0),
+            "source": local_path or "",
         }
 
     @Property(int, notify=currentPageChanged)
@@ -333,20 +274,11 @@ class AppViewModel(QObject):
 
     @Property(list, notify=catalogChanged)
     def contentGroups(self) -> list[dict[str, Any]]:
-        if self._config.paths.watched_roots:
-            return [
-                {
-                    "id": "waiting-analysis",
-                    "title": "等待内容分析",
-                    "count": self._ingestion_status_cache["readyLocations"],
-                    "items": self._catalog_records,
-                }
-            ]
-        return self._content_groups
+        return []
 
     @Property(str, notify=catalogChanged)
     def catalogMode(self) -> str:
-        return "catalog" if self._config.paths.watched_roots else "demo"
+        return "catalog" if self._config.paths.watched_roots else "empty"
 
     @Property(list, notify=watchRootsChanged)
     def watchRoots(self) -> list[dict[str, Any]]:
@@ -380,15 +312,15 @@ class AppViewModel(QObject):
 
     @Property(list, constant=True)
     def styleCards(self) -> list[dict[str, Any]]:
-        return self._style_cards
+        return []
 
     @Property(list, constant=True)
     def clusterCards(self) -> list[dict[str, Any]]:
-        return self._cluster_cards
+        return []
 
-    @Property(list, notify=jobsChanged)
-    def reviewItems(self) -> list[dict[str, Any]]:
-        return self._review_items
+    @Property(QObject, constant=True)
+    def reviewModel(self) -> QObject:
+        return self._review_model
 
     @Property(dict, notify=selectedChanged)
     def selected(self) -> dict[str, Any]:
@@ -442,6 +374,23 @@ class AppViewModel(QObject):
         group = self._config.providers.embedding
         return group.profiles[group.active_profile].base_url
 
+    @Property(str, notify=configChanged)
+    def contentPrompt(self) -> str:
+        return self._config.content_analysis.prompt
+
+    @Property(str, notify=configChanged)
+    def contentPromptVersion(self) -> str:
+        return PROMPT_VERSION
+
+    @Property(str, notify=configChanged)
+    def contentPromptFingerprint(self) -> str:
+        prompt = self._config.content_analysis.prompt
+        return hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
+
+    @Property(int, constant=True)
+    def contentPromptMaxLength(self) -> int:
+        return 32768
+
     @Property(int, constant=True)
     def initialWidth(self) -> int:
         return self._config.ui.window_width
@@ -466,66 +415,33 @@ class AppViewModel(QObject):
         self.currentPageChanged.emit()
 
     @Slot(str)
-    def selectMockItem(self, item_id: str) -> None:
-        selected_id = item_id
-        record = next((item for item in self._gallery_records if item["id"] == item_id), None)
-        if record is None:
-            record = next((item for item in self._catalog_records if item["id"] == item_id), None)
-        if record is None and item_id.startswith("style-"):
-            index = int(item_id.split("-")[1])
-            record = self._gallery_records[index]
-            style = self._style_cards[index]
-            self._select_record(record)
-            self._selected.update(
-                {
-                    "id": selected_id,
-                    "title": style["title"],
-                    "summary": "独立于人物与场景的画法、笔触、材质与明暗关系。",
-                    "tags": style["traits"] + ["风格家族"],
-                    "similarity": 0.91 - index * 0.013,
-                }
-            )
-            self.selectedChanged.emit()
-            return
-        if record is None and item_id.startswith("cluster-"):
-            index = int(item_id.split("-")[1])
-            record = self._gallery_records[index]
-            cluster = self._cluster_cards[index]
-            self._select_record(record)
-            self._selected.update(
-                {
-                    "id": selected_id,
-                    "title": cluster["title"],
-                    "summary": (
-                        f"{cluster['count']} 个样本；簇内密度 "
-                        f"{cluster['density']:.2f}，由特征空间自动形成。"
-                    ),
-                    "tags": ["自动簇", "无监督", f"密度-{cluster['density']:.2f}"],
-                    "similarity": cluster["density"],
-                }
-            )
-            self.selectedChanged.emit()
-            return
+    def selectItem(self, item_id: str) -> None:
+        record = next(
+            (
+                item
+                for item in (*self._catalog_records, *self._search_records)
+                if item["id"] == item_id
+            ),
+            None,
+        )
         if record is not None:
             self._select_record(record)
-            self._selected["id"] = selected_id
             self.selectedChanged.emit()
-
-    @Slot(str)
-    def startDemoJob(self, scenario: str = "success") -> None:
-        try:
-            job = self._job_service.start_demo(scenario)
-        except Exception:
-            LOGGER.exception("Unable to start demo job")
-            self._set_toast("队列已满或 Worker 不可用")
-            return
-        self._set_toast(f"模拟任务已入队 // {str(job.id)[:8]}")
-        self._refresh_jobs()
 
     @Slot(str)
     def cancelJob(self, job_id: str) -> None:
-        self._job_service.cancel(job_id)
-        self._set_toast("已请求取消任务")
+        job = self._job_repository.get(job_id)
+        if job is None:
+            return
+        try:
+            if job.task_type == "content_analysis" and self._content_analysis_service is not None:
+                self._content_analysis_service.cancel(job_id)
+            elif self._ingestion_service is not None:
+                self._ingestion_service.cancel(job_id)
+            self._set_toast("已请求取消任务")
+        except ValueError:
+            self._set_toast("该任务当前不能取消")
+        self._refresh_jobs()
 
     @Slot(str)
     def retryJob(self, job_id: str) -> None:
@@ -537,8 +453,8 @@ class AppViewModel(QObject):
                 and self._content_analysis_service is not None
             ):
                 self._content_analysis_service.retry(job_id)
-            else:
-                self._job_service.retry(job_id)
+            elif self._ingestion_service is not None:
+                self._ingestion_service.retry(job_id)
         except (KeyError, ValueError):
             self._set_toast("该任务当前不能重试")
         self._refresh_jobs()
@@ -594,6 +510,36 @@ class AppViewModel(QObject):
             return self._finish_config_save(True, (), updated, result.restart_required)
         return self._finish_config_save(False, result.issues, self._config, False)
 
+    @Slot(str, result=bool)
+    def saveContentPrompt(self, prompt: str) -> bool:
+        try:
+            content_analysis = ContentAnalysisSettings(prompt=prompt)
+        except ValidationError as error:
+            self._issues = [
+                {
+                    "field": "content_analysis.prompt",
+                    "message": str(error.errors()[0]["msg"]),
+                }
+            ]
+            self.configIssuesChanged.emit()
+            self._set_toast("提示词校验失败；配置未修改")
+            return False
+        if content_analysis.prompt == self._config.content_analysis.prompt:
+            self._set_toast("提示词未发生变化")
+            return True
+        updated = self._config.model_copy(deep=True)
+        updated.content_analysis = content_analysis
+        result = self._config_repository.save_model(updated)
+        saved = self._finish_config_save(
+            result.saved,
+            result.issues,
+            updated,
+            result.restart_required,
+        )
+        if saved:
+            self._set_toast("提示词已保存，内容重标注任务已创建")
+        return saved
+
     @Slot()
     def reloadConfig(self) -> None:
         try:
@@ -643,7 +589,7 @@ class AppViewModel(QObject):
                 )
         self._status["remotePaused"] = updated.providers.pause_all_remote
         self._metrics_monitor.set_context(
-            queue_depth=len(self._review_items),
+            queue_depth=self._review_model.rowCount(),
             remote_paused=updated.providers.pause_all_remote,
         )
         self.configChanged.emit()
@@ -895,35 +841,32 @@ class AppViewModel(QObject):
             self.statusChanged.emit()
 
     def _drain_worker(self) -> None:
-        changed = False
-        if self._ingestion_service is not None:
-            changed = self._ingestion_service.tick()
-        if self._worker.drain(self._handle_worker_event):
-            self._refresh_jobs()
-            changed = True
-        if self._content_analysis_service is not None and self._content_analysis_service.tick():
-            if self._search_service is not None:
+        if self._ingestion_service is not None and self._ingestion_service.drain_events(limit=64):
+            self._catalog_refresh_pending = True
+            self._jobs_refresh_pending = True
+            if self._content_analysis_service is not None:
+                self._content_analysis_service.request_rebuild()
+        committed: set[str] = set()
+        if self._content_analysis_service is not None:
+            events = self._content_analysis_service.drain_events(limit=64)
+            self._pending_content_event_count += len(events)
+            for event in events:
+                if event.kind == "feature_committed" and event.image_id is not None:
+                    committed.add(event.image_id)
+                    self._pending_catalog_updates.add(event.image_id)
+                if event.kind in {"jobs_changed", "batch_rebuilt"}:
+                    self._jobs_refresh_pending = True
+            if committed and self._search_service is not None:
                 self._search_service.invalidate()
-            self._refresh_jobs()
-            changed = True
-        if (
+        if self._pending_search_image_id in committed:
+            self._resume_pending_search()
+        elif (
             self._pending_search_image_id is not None
-            and self._content_analysis_service is not None
-            and self._feature_repository is not None
-            and self._search_service is not None
+            and self._config.providers.pause_all_remote
+            and self._search_status != "PAUSED"
         ):
-            image_id = self._pending_search_image_id
-            space_key = self._content_analysis_service.embedding_space_key
-            feature = self._feature_repository.get(image_id, "content_embedding", space_key)
-            if feature is not None:
-                self._pending_search_image_id = None
-                search_service = self._search_service
-                self._start_search(
-                    lambda: search_service.search_image(image_id, space_key, top_k=50)
-                )
-            elif self._config.providers.pause_all_remote and self._search_status != "PAUSED":
-                self._search_status = "PAUSED"
-                self.searchChanged.emit()
+            self._search_status = "PAUSED"
+            self.searchChanged.emit()
         if self._search_future is not None and self._search_future.done():
             future = self._search_future
             self._search_future = None
@@ -938,9 +881,46 @@ class AppViewModel(QObject):
                 self._search_model.replace_records(self._search_records)
                 self._search_status = "EMPTY" if not self._search_records else "READY"
             self.searchChanged.emit()
-        if changed and self._ingestion_service is not None:
-            self._refresh_catalog()
+        now = perf_counter()
+        if now - self._last_coalesced_refresh >= 0.25:
+            if self._catalog_refresh_pending:
+                self._refresh_catalog()
+                self._catalog_refresh_pending = False
+                self._pending_catalog_updates.clear()
+            elif self._pending_catalog_updates:
+                self._refresh_catalog_images(self._pending_catalog_updates)
+                self._pending_catalog_updates.clear()
+            if self._jobs_refresh_pending:
+                self._refresh_jobs()
+                self._jobs_refresh_pending = False
+            if self._pending_content_event_count:
+                LOGGER.debug(
+                    "Coalesced content UI events",
+                    extra={
+                        "stage": "content_ui",
+                        "event_count": self._pending_content_event_count,
+                    },
+                )
+                self._pending_content_event_count = 0
+            self._last_coalesced_refresh = now
         self._refresh_remote_activity()
+
+    def _resume_pending_search(self) -> None:
+        if (
+            self._pending_search_image_id is None
+            or self._content_analysis_service is None
+            or self._feature_repository is None
+            or self._search_service is None
+        ):
+            return
+        image_id = self._pending_search_image_id
+        space_key = self._content_analysis_service.embedding_space_key
+        feature = self._feature_repository.get(image_id, "content_embedding", space_key)
+        if feature is None:
+            return
+        self._pending_search_image_id = None
+        search_service = self._search_service
+        self._start_search(lambda: search_service.search_image(image_id, space_key, top_k=50))
 
     def _begin_external_activity(self, task_name: str, total: int) -> None:
         with self._external_activity_lock:
@@ -1017,42 +997,31 @@ class AppViewModel(QObject):
             self._remote_activity_cache = activity
             self.remoteActivityChanged.emit()
 
-    def _handle_worker_event(self, event: object) -> None:
-        if self._ingestion_service is not None and self._ingestion_service.handle_worker_event(
-            event
-        ):
-            return
-        try:
-            job = self._job_service.handle_worker_event(event)
-        except (KeyError, ValueError):
-            LOGGER.exception("Rejected worker event")
-            return
-        if job is not None:
-            self._set_toast(f"任务 {str(job.id)[:8]} // {job.state.value}")
-
     def _refresh_jobs(self) -> None:
-        jobs = self._job_repository.list_recent(20)
-        self._review_items = [self._job_map(job) for job in jobs]
-        if not self._review_items:
-            self._review_items = [
-                {
-                    "id": "demo-empty",
-                    "title": "等待模拟任务",
-                    "state": "EMPTY",
-                    "progress": 0,
-                    "error": "使用本页任务实验台创建模拟任务",
-                    "retryable": False,
-                }
-            ]
+        allowed = {"ingest", "artifact_repair", "content_analysis"}
+        jobs = [job for job in self._job_repository.list_recent(100) if job.task_type in allowed][
+            :20
+        ]
+        self._review_model.sync_records([self._job_map(job) for job in jobs])
+        counts = self._job_repository.count_by_state(tuple(sorted(allowed)))
+        queue_depth = sum(
+            count
+            for state, count in counts.items()
+            if state not in {JobState.COMPLETED, JobState.CANCELLED, JobState.FAILED}
+        )
         self._metrics_monitor.set_context(
-            queue_depth=len(jobs),
+            queue_depth=queue_depth,
             remote_paused=self._config.providers.pause_all_remote,
         )
-        self.jobsChanged.emit()
 
     @staticmethod
     def _job_map(job: JobSnapshot) -> dict[str, Any]:
-        label = "内容分析" if job.task_type == "content_analysis" else "DEMO"
+        labels = {
+            "content_analysis": "内容分析",
+            "ingest": "图片入库",
+            "artifact_repair": "缓存修复",
+        }
+        label = labels.get(job.task_type, job.task_type)
         return {
             "id": str(job.id),
             "title": f"{label} // {str(job.id)[:8]}",
@@ -1086,20 +1055,23 @@ class AppViewModel(QObject):
         }
         if not self._config.paths.watched_roots:
             self._catalog_records = []
-            self._gallery_model.sync_records(self._gallery_records)
+            self._gallery_model.sync_records([])
             self.catalogChanged.emit()
             self.ingestionStatusChanged.emit()
             return
         items = self._ingestion_service.catalog(limit=self._catalog_target_count)
+        annotations = (
+            self._feature_repository.get_many_preferred(
+                [item.image_id for item in items],
+                "content_annotation",
+                self._content_analysis_service.annotation_space_key,
+            )
+            if self._feature_repository is not None and self._content_analysis_service is not None
+            else {}
+        )
         records: list[dict[str, Any]] = []
         for item in items:
-            annotation = None
-            if self._feature_repository is not None and self._content_analysis_service is not None:
-                annotation = self._feature_repository.get(
-                    item.image_id,
-                    "content_annotation",
-                    self._content_analysis_service.annotation_space_key,
-                )
+            annotation = annotations.get(item.image_id)
             payload = annotation.payload if annotation is not None else None
             themes = list(payload.get("themes", [])) if payload else []
             scene = str(payload.get("scene", "")) if payload else ""
@@ -1122,6 +1094,43 @@ class AppViewModel(QObject):
         self._sync_catalog_model()
         self.catalogChanged.emit()
         self.ingestionStatusChanged.emit()
+
+    def _refresh_catalog_images(self, image_ids: set[str]) -> None:
+        if (
+            not image_ids
+            or self._feature_repository is None
+            or self._content_analysis_service is None
+        ):
+            return
+        annotations = self._feature_repository.get_many_preferred(
+            list(image_ids),
+            "content_annotation",
+            self._content_analysis_service.annotation_space_key,
+        )
+        for image_id, annotation in annotations.items():
+            payload = annotation.payload or {}
+            themes = list(payload.get("themes", []))
+            subjects = list(payload.get("subject_categories", []))
+            scene = str(payload.get("scene", ""))
+            updates = {
+                "subtitle": scene or "等待内容分析",
+                "group": themes[0] if themes else "等待内容分析",
+                "summary": str(payload.get("description", "")),
+            }
+            for record in self._catalog_records:
+                if record.get("imageId") == image_id:
+                    record.update(updates)
+                    fixed_tags = list(record.get("tags", []))[-2:]
+                    record["tags"] = themes + subjects + fixed_tags
+            if not self._catalog_query:
+                self._gallery_model.update_by_image_id(
+                    image_id,
+                    updates,
+                    [GalleryListModel.SubtitleRole, GalleryListModel.GroupRole],
+                )
+        if self._catalog_query:
+            self._sync_catalog_model()
+        self.catalogChanged.emit()
 
     def _sync_catalog_model(self) -> None:
         records = self._catalog_records

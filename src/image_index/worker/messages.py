@@ -7,10 +7,6 @@ from image_index.application.worker_protocol import (
     PreprocessResult,
     PreprocessStarted,
     WorkControl,
-    WorkFailure,
-    WorkProgress,
-    WorkRequest,
-    WorkResult,
     WorkSubmissionStatus,
 )
 
@@ -21,9 +17,5 @@ __all__ = [
     "PreprocessResult",
     "PreprocessStarted",
     "WorkControl",
-    "WorkFailure",
-    "WorkProgress",
-    "WorkRequest",
-    "WorkResult",
     "WorkSubmissionStatus",
 ]

@@ -107,7 +107,7 @@ Item {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: appViewModel.selectMockItem(clusterCard.modelData.id)
+                                onClicked: appViewModel.selectItem(clusterCard.modelData.id)
                             }
                         }
                     }
