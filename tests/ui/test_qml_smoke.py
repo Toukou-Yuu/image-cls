@@ -146,6 +146,7 @@ def test_qml_loads_and_all_pages_switch(
         assert view_model.catalogMode == "catalog"
         assert view_model.watchRoots[0]["path"] == str(library)
         settings_page = root.findChild(QObject, "settingsPage")
+        prompt_scroll_view = root.findChild(QObject, "contentPromptScrollView")
         prompt_editor = root.findChild(QObject, "contentPromptEditor")
         save_prompt = root.findChild(QObject, "savePromptButton")
         confirm_prompt = root.findChild(QObject, "confirmPromptSave")
@@ -156,6 +157,7 @@ def test_qml_loads_and_all_pages_switch(
             item is not None
             for item in (
                 settings_page,
+                prompt_scroll_view,
                 prompt_editor,
                 save_prompt,
                 confirm_prompt,
@@ -168,6 +170,13 @@ def test_qml_loads_and_all_pages_switch(
         view_model.ingestionStatusChanged.emit()
         view_model.switchPage(4)
         settings_page.setProperty("activeTab", 2)
+        QCoreApplication.processEvents()
+        prompt_flickable = prompt_scroll_view.property("contentItem")
+        assert isinstance(prompt_flickable, QQuickItem)
+        assert prompt_flickable.property("contentHeight") > prompt_flickable.property("height")
+        prompt_flickable.setProperty("contentY", 120)
+        QCoreApplication.processEvents()
+        assert prompt_flickable.property("contentY") == pytest.approx(120)
         candidate_prompt = view_model.contentPrompt + "\n补充一条用于 UI 测试的内容分析规则。"
         prompt_editor.setProperty("text", candidate_prompt)
         QCoreApplication.processEvents()
@@ -284,7 +293,13 @@ def test_qml_loads_and_all_pages_switch(
         assert catalog_grid.property("columns") > narrow_columns
         catalog_grid.setProperty("contentY", 1200)
         QCoreApplication.processEvents()
-        forbidden = ("ReferenceError", "Cannot create delegate", "Binding loop", "TypeError")
+        forbidden = (
+            "ReferenceError",
+            "Cannot create delegate",
+            "Binding loop",
+            "TypeError",
+            "ScrollBar attached property must be attached",
+        )
         assert not [message for message in qml_messages if any(x in message for x in forbidden)]
         root_id = view_model.watchRoots[0]["id"]
         view_model.setWatchRootEnabled(root_id, False)

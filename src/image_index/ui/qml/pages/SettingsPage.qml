@@ -337,31 +337,40 @@ Item {
                     mono: true
                     font.pixelSize: PixelTheme.microSize
                 }
-                TextArea {
-                    id: promptEditor
-                    objectName: "contentPromptEditor"
+                ScrollView {
+                    id: promptScrollView
+                    objectName: "contentPromptScrollView"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    color: PixelTheme.paper
-                    selectionColor: PixelTheme.paper
-                    selectedTextColor: PixelTheme.ink
-                    font.family: PixelTheme.monoFont
-                    font.pixelSize: PixelTheme.bodySize
-                    renderType: Text.NativeRendering
-                    wrapMode: TextEdit.Wrap
-                    persistentSelection: true
-                    selectByMouse: true
-                    onTextChanged: {
-                        if (page.promptInitialized)
-                            page.promptDirty = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim()
-                                !== appViewModel.contentPrompt
-                    }
+                    clip: true
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    ScrollBar.vertical.policy: ScrollBar.AsNeeded
                     background: Rectangle {
                         color: PixelTheme.ink
                         border.color: PixelTheme.ink
                         border.width: promptEditor.activeFocus ? 2 * page.px : page.px
                     }
-                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                    TextArea {
+                        id: promptEditor
+                        objectName: "contentPromptEditor"
+                        width: promptScrollView.availableWidth
+                        color: PixelTheme.paper
+                        selectionColor: PixelTheme.paper
+                        selectedTextColor: PixelTheme.ink
+                        font.family: PixelTheme.monoFont
+                        font.pixelSize: PixelTheme.bodySize
+                        renderType: Text.NativeRendering
+                        wrapMode: TextEdit.Wrap
+                        persistentSelection: true
+                        selectByMouse: true
+                        background: null
+                        onTextChanged: {
+                            if (page.promptInitialized)
+                                page.promptDirty = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim()
+                                    !== appViewModel.contentPrompt
+                        }
+                    }
                 }
             }
         }
