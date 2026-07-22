@@ -106,34 +106,47 @@ class ConfigFileRepository:
 
     def _migrate_document(self, document: Any) -> tuple[Any, bool]:
         version = document.get("schema_version") if isinstance(document, Mapping) else None
-        if version == 2:
+        if version == 3:
             return document, False
-        if version != 1 or not isinstance(document, MutableMapping):
+        if version not in {1, 2} or not isinstance(document, MutableMapping):
             raise ConfigLoadError(
                 (ConfigIssue(field="schema_version", message=f"unsupported version: {version}"),)
             )
-        paths = document.get("paths")
-        if not isinstance(paths, MutableMapping):
-            raise ConfigLoadError((ConfigIssue(field="paths", message="must be a mapping"),))
-        roots_value: Any = paths.get("watched_roots", [])
-        if not isinstance(roots_value, list):
-            raise ConfigLoadError(
-                (ConfigIssue(field="paths.watched_roots", message="must be a list"),)
-            )
-        roots = cast(list[Any], roots_value)
-        paths["watched_roots"] = [
-            {
-                "id": _root_id(str(path)),
-                "path": str(Path(str(path)).resolve(strict=False)),
-                "enabled": True,
-                "recursive": True,
-                "follow_links": False,
-            }
-            for path in roots
-        ]
-        document["schema_version"] = 2
+        if version == 1:
+            paths = document.get("paths")
+            if not isinstance(paths, MutableMapping):
+                raise ConfigLoadError((ConfigIssue(field="paths", message="must be a mapping"),))
+            roots_value: Any = paths.get("watched_roots", [])
+            if not isinstance(roots_value, list):
+                raise ConfigLoadError(
+                    (ConfigIssue(field="paths.watched_roots", message="must be a list"),)
+                )
+            roots = cast(list[Any], roots_value)
+            paths["watched_roots"] = [
+                {
+                    "id": _root_id(str(path)),
+                    "path": str(Path(str(path)).resolve(strict=False)),
+                    "enabled": True,
+                    "recursive": True,
+                    "follow_links": False,
+                }
+                for path in roots
+            ]
+        document["schema_version"] = 3
         template = self._load_document(self.template_path.read_text(encoding="utf-8"))
         _deep_fill(document, template)
+        if version == 2:
+            providers = document.get("providers")
+            if isinstance(providers, MutableMapping):
+                vision = providers.get("vision")
+                embedding = providers.get("embedding")
+                if isinstance(vision, MutableMapping) and vision.get("active_profile") == "fake":
+                    vision["active_profile"] = "local_qwen"
+                if (
+                    isinstance(embedding, MutableMapping)
+                    and embedding.get("active_profile") == "fake"
+                ):
+                    embedding["active_profile"] = "local_qwen_vl"
         return document, True
 
     def reload(self) -> AppConfig:

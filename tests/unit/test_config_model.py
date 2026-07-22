@@ -16,7 +16,7 @@ def load_default(path: Path) -> dict[str, object]:
 
 def test_default_config_is_valid(project_root: Path) -> None:
     config = AppConfig.model_validate(load_default(project_root / "config/default.yaml"))
-    assert config.schema_version == 2
+    assert config.schema_version == 3
     assert config.app.locale == "zh_CN"
     assert config.providers.pause_all_remote is True
     assert config.privacy.telemetry_enabled is False

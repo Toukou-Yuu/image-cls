@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "content-schema-v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "themes",
+    "scene",
+    "activities",
+    "subject_categories",
+    "description",
+    "confidence"
+  ],
+  "properties": {
+    "themes": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"type": "string"}},
+    "scene": {"type": "string", "minLength": 1, "maxLength": 240},
+    "activities": {"type": "array", "maxItems": 12, "items": {"type": "string"}},
+    "subject_categories": {"type": "array", "maxItems": 12, "items": {"type": "string"}},
+    "description": {"type": "string", "minLength": 1, "maxLength": 1000},
+    "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+  }
+}

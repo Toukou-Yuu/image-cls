@@ -66,7 +66,7 @@ def test_v1_config_migrates_roots_and_preserves_comments(
     config = repository(project_root, tmp_path)
     source = (project_root / "config/default.yaml").read_text(encoding="utf-8")
     watched = tmp_path / "old-library"
-    source = source.replace("schema_version: 2", "schema_version: 1")
+    source = source.replace("schema_version: 3", "schema_version: 1")
     source = source.replace(
         "  watched_roots: []",
         f"  # OLD ROOT COMMENT\n  watched_roots:\n    - '{watched}'",
@@ -80,13 +80,32 @@ def test_v1_config_migrates_roots_and_preserves_comments(
 
     migrated = config.reload()
 
-    assert migrated.schema_version == 2
+    assert migrated.schema_version == 3
     assert migrated.paths.watched_roots[0].path == str(watched)
     assert migrated.paths.watched_roots[0].recursive is True
     text = config.runtime_path.read_text(encoding="utf-8")
     assert "# OLD ROOT COMMENT" in text
     assert "ingestion:" in text
     assert config.runtime_path.with_suffix(".yaml.bak").exists()
+
+
+def test_v2_config_selects_local_profiles_but_remains_paused(
+    project_root: Path, tmp_path: Path
+) -> None:
+    config = repository(project_root, tmp_path)
+    source = (project_root / "config/default.yaml").read_text(encoding="utf-8")
+    source = source.replace("schema_version: 3", "schema_version: 2", 1)
+    source = source.replace("active_profile: local_qwen", "active_profile: fake", 1)
+    source = source.replace("active_profile: local_qwen_vl", "active_profile: fake", 1)
+    config.runtime_path.parent.mkdir(parents=True)
+    config.runtime_path.write_text(source, encoding="utf-8")
+
+    migrated = config.reload()
+
+    assert migrated.schema_version == 3
+    assert migrated.providers.pause_all_remote
+    assert migrated.providers.vision.active_profile == "local_qwen"
+    assert migrated.providers.embedding.active_profile == "local_qwen_vl"
 
 
 def test_failed_v1_migration_leaves_source_unchanged(project_root: Path, tmp_path: Path) -> None:

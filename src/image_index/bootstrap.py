@@ -4,6 +4,7 @@ import logging
 import multiprocessing
 import os
 import sys
+from importlib.resources import files
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QUrl
@@ -11,17 +12,35 @@ from PySide6.QtGui import QFont, QFontDatabase, QFontInfo
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtWidgets import QApplication
 
-from image_index.application.services import IngestionService, JobService
+from image_index.application.config import AppConfig
+from image_index.application.ports import MultimodalEmbeddingProvider, VisionProvider
+from image_index.application.services import (
+    ContentAnalysisService,
+    ExactImageSearchService,
+    IngestionService,
+    JobService,
+)
 from image_index.infrastructure.config import ConfigFileRepository, ConfigLoadError
 from image_index.infrastructure.database import (
     DatabaseStartupError,
     SqlAlchemyCatalogRepository,
+    SqlAlchemyFeatureRepository,
     SqlAlchemyJobRepository,
     initialize_database,
 )
-from image_index.infrastructure.filesystem import AtomicArtifactStore, RootWatcherService
+from image_index.infrastructure.filesystem import (
+    AtomicArtifactStore,
+    LocalReadOnlyImageSource,
+    RootWatcherService,
+)
 from image_index.infrastructure.logging_setup import configure_logging
 from image_index.infrastructure.metrics import LocalSystemMetrics
+from image_index.infrastructure.providers import (
+    FakeEmbeddingProvider,
+    FakeVisionProvider,
+    OpenAICompatibleEmbeddingProvider,
+    OpenAICompatibleVisionProvider,
+)
 from image_index.ui.directory_picker import QtDirectoryPicker
 from image_index.ui.mock_image_provider import MockImageProvider
 from image_index.ui.thumbnail_provider import CachedThumbnailProvider
@@ -42,6 +61,28 @@ def resolve_project_path(root: Path, configured_path: str) -> Path:
 
 PIXEL_UI_FONT = "Fusion Pixel 12px Prop zh_hans"
 PIXEL_MONO_FONT = "Fusion Pixel 12px Mono zh_hans"
+
+
+def _providers(config: AppConfig) -> tuple[VisionProvider, MultimodalEmbeddingProvider]:
+    vision_group = config.providers.vision
+    vision_profile = vision_group.profiles[vision_group.active_profile]
+    embedding_group = config.providers.embedding
+    embedding_profile = embedding_group.profiles[embedding_group.active_profile]
+    vision: VisionProvider = (
+        FakeVisionProvider(vision_group.active_profile, vision_profile.model)
+        if vision_profile.protocol == "fake"
+        else OpenAICompatibleVisionProvider(vision_group.active_profile, vision_profile)
+    )
+    embedding: MultimodalEmbeddingProvider = (
+        FakeEmbeddingProvider(
+            embedding_group.active_profile,
+            embedding_profile.model,
+            embedding_profile.expected_dimension or 2048,
+        )
+        if embedding_profile.protocol == "fake"
+        else OpenAICompatibleEmbeddingProvider(embedding_group.active_profile, embedding_profile)
+    )
+    return vision, embedding
 
 
 def _load_fonts(root: Path) -> tuple[bool, str]:
@@ -126,6 +167,7 @@ def main() -> int:
     cache_dir = resolve_project_path(root, config.paths.cache_dir)
     engine.addImageProvider("thumb", CachedThumbnailProvider(cache_dir))
     catalog_repository = SqlAlchemyCatalogRepository(database.session_factory)
+    feature_repository = SqlAlchemyFeatureRepository(database.session_factory)
     ingestion_service = IngestionService(
         config=config,
         watcher=RootWatcherService(capacity=config.queue.capacity),
@@ -135,6 +177,21 @@ def main() -> int:
         artifact_store=AtomicArtifactStore(cache_dir),
         cache_dir=cache_dir,
     )
+    vision_provider, embedding_provider = _providers(config)
+    content_analysis_service = ContentAnalysisService(
+        config=config,
+        catalog_repository=catalog_repository,
+        feature_repository=feature_repository,
+        job_repository=job_repository,
+        image_source=LocalReadOnlyImageSource(),
+        cache_dir=cache_dir,
+        prompt=files("image_index.prompts")
+        .joinpath("content-prompt-v1.txt")
+        .read_text(encoding="utf-8"),
+        vision_provider=vision_provider,
+        embedding_provider=embedding_provider,
+    )
+    search_service = ExactImageSearchService(feature_repository)
     view_model = AppViewModel(
         config_repository=config_repository,
         job_repository=job_repository,
@@ -144,6 +201,10 @@ def main() -> int:
         config_path=root / "user-data/config.yaml",
         font_diagnostic=font_diagnostic,
         ingestion_service=ingestion_service,
+        content_analysis_service=content_analysis_service,
+        search_service=search_service,
+        feature_repository=feature_repository,
+        provider_factory=_providers,
         directory_picker=QtDirectoryPicker(),
     )
     engine.rootContext().setContextProperty("appViewModel", view_model)

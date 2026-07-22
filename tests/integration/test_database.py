@@ -6,11 +6,14 @@ from pathlib import Path
 import pytest
 from sqlalchemy import inspect, text
 
+from image_index.application.dto import StoredFeature
+from image_index.application.features import encode_float32
 from image_index.domain.ingestion import ArtifactDescriptor, FileObservation, ImageProbeResult
 from image_index.domain.jobs import JobSnapshot, JobState, make_idempotency_key
 from image_index.infrastructure.database import (
     DatabaseStartupError,
     SqlAlchemyCatalogRepository,
+    SqlAlchemyFeatureRepository,
     SqlAlchemyJobRepository,
     initialize_database,
 )
@@ -54,6 +57,62 @@ def test_job_repository_is_idempotent_and_recovers(project_root: Path, tmp_path:
     repository.transition(str(first.id), JobState.STABILIZING)
     recovered = repository.recover_incomplete()
     assert recovered[0].state is JobState.RETRY_PENDING
+    runtime.engine.dispose()
+
+
+@pytest.mark.integration
+def test_feature_repository_keeps_spaces_separate(project_root: Path, tmp_path: Path) -> None:
+    runtime = initialize_database(project_root, tmp_path / "features.sqlite3")
+    catalog = SqlAlchemyCatalogRepository(runtime.session_factory)
+    root = tmp_path / "library"
+    path = root / "image.png"
+    observation = FileObservation(
+        root_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        root_path=root,
+        absolute_path=path,
+        relative_path=path.name,
+        byte_size=10,
+        modified_ns=20,
+        file_identity="feature-test",
+    )
+    image_id = catalog.upsert_ingested(
+        observation,
+        ImageProbeResult(
+            media_type="image/png",
+            width=1,
+            height=1,
+            frame_count=1,
+            has_alpha=False,
+            quick_fingerprint="quick-feature",
+            content_hash="full-feature",
+        ),
+    )
+    repository = SqlAlchemyFeatureRepository(runtime.session_factory)
+    repository.save(
+        StoredFeature(
+            image_id=image_id,
+            kind="content_embedding",
+            space_key="space-a",
+            vector_blob=encode_float32((1.0, 0.0)),
+            dimension=2,
+            dtype="float32",
+            l2_norm=1.0,
+        )
+    )
+    repository.save(
+        StoredFeature(
+            image_id=image_id,
+            kind="content_embedding",
+            space_key="space-b",
+            vector_blob=encode_float32((0.0, 1.0)),
+            dimension=2,
+            dtype="float32",
+            l2_norm=1.0,
+        )
+    )
+    assert len(repository.list_vectors("content_embedding", "space-a")) == 1
+    assert len(repository.list_vectors("content_embedding", "space-b")) == 1
+    assert repository.get(image_id, "content_embedding", "missing") is None
     runtime.engine.dispose()
 
 
@@ -209,7 +268,7 @@ def test_legacy_phase0_database_upgrades_without_losing_rows(
     with runtime.engine.connect() as connection:
         assert connection.execute(text("SELECT COUNT(*) FROM images")).scalar_one() == 1
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0002_ingestion"
+            "0003_content_features"
         )
     assert {"quick_fingerprint", "content_hash", "preprocess_version"} <= image_columns
     assert {"root_id", "relative_path", "offline_since"} <= location_columns

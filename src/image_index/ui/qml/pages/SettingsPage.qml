@@ -74,6 +74,13 @@ Item {
                     }
                     PixelCheckBox { id: reducedCheck; text: "减少动态效果 [立即]" }
                     PixelCheckBox { id: remoteCheck; text: "暂停全部远程请求 [立即]" }
+                    PixelText {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: "隐私提示：视觉 Provider 会接收预处理副本；Embedding Provider 会接收普通静态原图，GIF 与超长图会发送抽帧或切片。当前默认地址仅绑定本机。"
+                        mono: true
+                        font.pixelSize: PixelTheme.microSize
+                    }
 
                     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 2 * page.px; color: PixelTheme.ink }
                     RowLayout {

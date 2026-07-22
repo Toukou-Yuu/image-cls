@@ -147,6 +147,12 @@ def test_qml_loads_and_all_pages_switch(
         assert view_model.watchRoots[0]["path"] == str(library)
         catalog_grid = root.findChild(QObject, "catalogGrid")
         assert catalog_grid is not None
+        assert root.findChild(QObject, "searchByImageButton") is not None
+        assert root.findChild(QObject, "clearImageSearchButton") is not None
+        assert root.findChild(QObject, "externalImageDropArea") is not None
+        assert root.findChild(QObject, "remoteActivityPanel") is not None
+        assert root.findChild(QObject, "remoteSingleTask") is not None
+        assert root.findChild(QObject, "remoteBatchProgress") is not None
         assert catalog_grid.property("cellWidth") > 0
         assert catalog_grid.property("count") == 300
         initial_columns = catalog_grid.property("columns")

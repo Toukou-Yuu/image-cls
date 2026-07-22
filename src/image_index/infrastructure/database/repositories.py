@@ -8,6 +8,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from image_index.application.dto import AnalysisSource, StoredFeature, VectorRecord
 from image_index.domain.ingestion import (
     ArtifactDescriptor,
     CatalogItem,
@@ -17,10 +18,12 @@ from image_index.domain.ingestion import (
 )
 from image_index.domain.jobs import HAPPY_PATH, JobSnapshot, JobState, utc_now
 from image_index.infrastructure.database.models import (
+    FeatureRow,
     ImageArtifactRow,
     ImageLocationRow,
     ImageRow,
     JobRow,
+    ModelRunRow,
 )
 
 
@@ -127,7 +130,7 @@ class SqlAlchemyJobRepository:
             row.error_message = updated.error_message
             row.next_attempt_at = updated.next_attempt_at
             row.updated_at = updated.updated_at
-            if target == JobState.PREPROCESSING:
+            if target in {JobState.PREPROCESSING, JobState.ANNOTATING, JobState.EMBEDDING}:
                 row.attempt_count += 1
             session.flush()
             return _snapshot(row)
@@ -415,3 +418,159 @@ class SqlAlchemyCatalogRepository:
                 unique_images=image_count,
                 duplicate_locations=max(0, location_count - image_count),
             )
+
+    def analysis_source(self, image_id: str) -> AnalysisSource | None:
+        with self._session_factory() as session:
+            image = session.get(ImageRow, image_id)
+            if image is None:
+                return None
+            location = session.scalar(
+                select(ImageLocationRow)
+                .where(
+                    ImageLocationRow.image_id == image_id,
+                    ImageLocationRow.is_online.is_(True),
+                )
+                .order_by(ImageLocationRow.last_seen_at.desc())
+            )
+            if location is None:
+                return None
+            artifacts = session.scalars(
+                select(ImageArtifactRow)
+                .where(ImageArtifactRow.image_id == image_id)
+                .order_by(ImageArtifactRow.kind.asc(), ImageArtifactRow.variant.asc())
+            ).all()
+            return AnalysisSource(
+                image_id=image_id,
+                absolute_path=Path(location.absolute_path),
+                media_type=image.media_type,
+                width=image.width or 0,
+                height=image.height or 0,
+                frame_count=image.frame_count or 1,
+                artifacts=tuple(
+                    ArtifactDescriptor(
+                        kind=row.kind,
+                        variant=row.variant,
+                        cache_version=row.cache_version,
+                        relative_path=row.relative_path,
+                        width=row.width,
+                        height=row.height,
+                        byte_size=row.byte_size,
+                        content_hash=row.content_hash,
+                    )
+                    for row in artifacts
+                ),
+            )
+
+
+class SqlAlchemyFeatureRepository:
+    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+        self._session_factory = session_factory
+
+    @staticmethod
+    def _feature(row: FeatureRow) -> StoredFeature:
+        return StoredFeature(
+            image_id=row.image_id,
+            kind=row.kind,
+            space_key=row.space_key or row.version,
+            payload=row.payload_json,
+            vector_blob=row.vector_blob,
+            dimension=row.dimension,
+            dtype=row.dtype,
+            l2_norm=row.l2_norm,
+            model_run_id=row.model_run_id,
+        )
+
+    def get(self, image_id: str, kind: str, space_key: str) -> StoredFeature | None:
+        with self._session_factory() as session:
+            row = session.scalar(
+                select(FeatureRow).where(
+                    FeatureRow.image_id == image_id,
+                    FeatureRow.kind == kind,
+                    FeatureRow.version == space_key,
+                )
+            )
+            return None if row is None else self._feature(row)
+
+    def save(self, feature: StoredFeature) -> StoredFeature:
+        with self._session_factory.begin() as session:
+            row = session.scalar(
+                select(FeatureRow).where(
+                    FeatureRow.image_id == feature.image_id,
+                    FeatureRow.kind == feature.kind,
+                    FeatureRow.version == feature.space_key,
+                )
+            )
+            if row is None:
+                row = FeatureRow(
+                    id=str(uuid4()),
+                    image_id=feature.image_id,
+                    kind=feature.kind,
+                    version=feature.space_key,
+                    space_key=feature.space_key,
+                )
+                session.add(row)
+            row.payload_json = feature.payload
+            row.vector_blob = feature.vector_blob
+            row.dimension = feature.dimension
+            row.dtype = feature.dtype
+            row.l2_norm = feature.l2_norm
+            row.model_run_id = feature.model_run_id
+            session.flush()
+            return self._feature(row)
+
+    def list_vectors(self, kind: str, space_key: str) -> list[VectorRecord]:
+        with self._session_factory() as session:
+            rows = session.scalars(
+                select(FeatureRow)
+                .where(
+                    FeatureRow.kind == kind,
+                    FeatureRow.space_key == space_key,
+                    FeatureRow.vector_blob.is_not(None),
+                    FeatureRow.dimension.is_not(None),
+                )
+                .order_by(FeatureRow.image_id.asc())
+            ).all()
+            return [
+                VectorRecord(row.image_id, row.vector_blob or b"", row.dimension or 0)
+                for row in rows
+            ]
+
+    def begin_model_run(
+        self,
+        job_id: str,
+        provider_kind: str,
+        provider_profile: str,
+        model: str,
+        prompt_version: str | None,
+    ) -> str:
+        run_id = str(uuid4())
+        with self._session_factory.begin() as session:
+            session.add(
+                ModelRunRow(
+                    id=run_id,
+                    job_id=job_id,
+                    provider_kind=provider_kind,
+                    provider_profile=provider_profile,
+                    model=model,
+                    prompt_version=prompt_version,
+                    status="RUNNING",
+                )
+            )
+        return run_id
+
+    def finish_model_run(
+        self,
+        run_id: str,
+        status: str,
+        *,
+        latency_ms: float,
+        error_type: str | None = None,
+    ) -> None:
+        with self._session_factory.begin() as session:
+            row = session.get(ModelRunRow, run_id)
+            if row is None:
+                return
+            row.status = status
+            row.latency_ms = latency_ms
+            row.error_type = error_type
+            row.completed_at = utc_now()

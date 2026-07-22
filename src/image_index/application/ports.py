@@ -6,7 +6,18 @@ from pathlib import Path
 from typing import Protocol
 
 from image_index.application.config import AppConfig, WatchedRootConfig
-from image_index.application.dto import ConfigSnapshot, ProviderHealth, SaveConfigResult
+from image_index.application.dto import (
+    AnalysisSource,
+    ConfigSnapshot,
+    ContentAnnotation,
+    EmbeddingRequest,
+    EmbeddingResult,
+    ProviderHealth,
+    SaveConfigResult,
+    StoredFeature,
+    VectorRecord,
+    VisionRequest,
+)
 from image_index.application.worker_protocol import WorkSubmissionStatus
 from image_index.domain.ingestion import (
     ArtifactDescriptor,
@@ -71,6 +82,29 @@ class CatalogRepository(Protocol):
     def mark_root_offline(self, root_id: str) -> None: ...
     def list_catalog(self, limit: int = 256, offset: int = 0) -> list[CatalogItem]: ...
     def summary(self) -> CatalogSummary: ...
+    def analysis_source(self, image_id: str) -> AnalysisSource | None: ...
+
+
+class FeatureRepository(Protocol):
+    def get(self, image_id: str, kind: str, space_key: str) -> StoredFeature | None: ...
+    def save(self, feature: StoredFeature) -> StoredFeature: ...
+    def list_vectors(self, kind: str, space_key: str) -> list[VectorRecord]: ...
+    def begin_model_run(
+        self,
+        job_id: str,
+        provider_kind: str,
+        provider_profile: str,
+        model: str,
+        prompt_version: str | None,
+    ) -> str: ...
+    def finish_model_run(
+        self,
+        run_id: str,
+        status: str,
+        *,
+        latency_ms: float,
+        error_type: str | None = None,
+    ) -> None: ...
 
 
 class ImagePreprocessor(Protocol):
@@ -110,6 +144,14 @@ class SystemMetrics(Protocol):
 
 class ProviderProbe(Protocol):
     def check(self) -> ProviderHealth: ...
+
+
+class VisionProvider(Protocol):
+    def analyze(self, request: VisionRequest) -> ContentAnnotation: ...
+
+
+class MultimodalEmbeddingProvider(Protocol):
+    def embed(self, request: EmbeddingRequest) -> EmbeddingResult: ...
 
 
 class WorkerGateway(Protocol):

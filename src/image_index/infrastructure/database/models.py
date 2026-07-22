@@ -120,6 +120,8 @@ class ModelRunRow(Base):
     model: Mapped[str] = mapped_column(String(256), nullable=False)
     prompt_version: Mapped[str | None] = mapped_column(String(128))
     status: Mapped[str] = mapped_column(String(32), nullable=False)
+    latency_ms: Mapped[float | None] = mapped_column(Float)
+    error_type: Mapped[str | None] = mapped_column(String(128))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -135,6 +137,10 @@ class FeatureRow(Base):
     )
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     version: Mapped[str] = mapped_column(String(128), nullable=False)
+    space_key: Mapped[str | None] = mapped_column(String(128), index=True)
+    dimension: Mapped[int | None] = mapped_column(Integer)
+    dtype: Mapped[str | None] = mapped_column(String(32))
+    l2_norm: Mapped[float | None] = mapped_column(Float)
     payload_json: Mapped[dict[str, object] | None] = mapped_column(JSON)
     vector_blob: Mapped[bytes | None] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
@@ -182,3 +188,4 @@ class FeedbackEventRow(Base):
 
 
 Index("ix_jobs_state_updated", JobRow.state, JobRow.updated_at)
+Index("ix_features_kind_space", FeatureRow.kind, FeatureRow.space_key)

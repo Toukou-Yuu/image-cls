@@ -174,16 +174,75 @@ ApplicationWindow {
                     }
 
                     Rectangle {
+                        objectName: "remoteActivityPanel"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         color: PixelTheme.paper
                         border.color: PixelTheme.ink
                         border.width: window.px
-                        Column {
-                            anchors.centerIn: parent
-                            spacing: 3
-                            PixelText { text: "索引状态"; mono: true; font.pixelSize: PixelTheme.microSize }
-                            PixelText { text: appViewModel.remotePaused ? "暂停" : "正常"; mono: true; font.bold: true }
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 2
+                            PixelText {
+                                Layout.fillWidth: true
+                                text: {
+                                    var status = appViewModel.remotePaused
+                                        ? "PROVIDER // 已暂停" : "PROVIDER"
+                                    if (appViewModel.remoteActivity.failed > 0)
+                                        status += " // " + appViewModel.remoteActivity.failed
+                                            + " 个请求失败"
+                                    return status
+                                }
+                                mono: true
+                                font.pixelSize: PixelTheme.microSize
+                                elide: Text.ElideRight
+                            }
+                            PixelText {
+                                objectName: "remoteIdleStatus"
+                                Layout.fillWidth: true
+                                visible: !appViewModel.remoteActivity.visible
+                                text: appViewModel.remotePaused ? "等待手动恢复" : "已就绪"
+                                mono: true
+                                font.bold: true
+                                elide: Text.ElideRight
+                            }
+                            PixelText {
+                                objectName: "remoteSingleTask"
+                                Layout.fillWidth: true
+                                visible: appViewModel.remoteActivity.visible
+                                    && !appViewModel.remoteActivity.isBatch
+                                text: appViewModel.remoteActivity.taskName
+                                mono: true
+                                font.bold: true
+                                elide: Text.ElideMiddle
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                visible: appViewModel.remoteActivity.visible
+                                    && appViewModel.remoteActivity.isBatch
+                                spacing: 7
+                                PixelText {
+                                    Layout.preferredWidth: titleBar.width >= 1500 ? 112 : 82
+                                    text: appViewModel.remoteActivity.taskName
+                                    mono: true
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                }
+                                PixelMeter {
+                                    objectName: "remoteBatchProgress"
+                                    Layout.fillWidth: true
+                                    value: appViewModel.remoteActivity.progress
+                                    reducedMotion: appViewModel.reducedMotion
+                                }
+                                PixelText {
+                                    text: "完成 " + appViewModel.remoteActivity.completed + "/"
+                                        + appViewModel.remoteActivity.total
+                                    mono: true
+                                    font.pixelSize: PixelTheme.microSize
+                                }
+                            }
                         }
                     }
 

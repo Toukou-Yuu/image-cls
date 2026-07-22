@@ -68,6 +68,33 @@ ALLOWED_TRANSITIONS.update(
 
 
 def allowed_transitions(task_type: str, state: JobState) -> frozenset[JobState]:
+    if task_type == "content_analysis":
+        content_transitions: dict[JobState, frozenset[JobState]] = {
+            JobState.DISCOVERED: frozenset(
+                {
+                    JobState.ANNOTATING,
+                    JobState.EMBEDDING,
+                    JobState.RETRY_PENDING,
+                    JobState.CANCELLED,
+                }
+            ),
+            JobState.ANNOTATING: frozenset(
+                {JobState.EMBEDDING, JobState.RETRY_PENDING, JobState.FAILED, JobState.CANCELLED}
+            ),
+            JobState.EMBEDDING: frozenset(
+                {JobState.INDEXING, JobState.RETRY_PENDING, JobState.FAILED, JobState.CANCELLED}
+            ),
+            JobState.INDEXING: frozenset(
+                {JobState.COMPLETED, JobState.RETRY_PENDING, JobState.FAILED, JobState.CANCELLED}
+            ),
+            JobState.RETRY_PENDING: frozenset(
+                {JobState.ANNOTATING, JobState.EMBEDDING, JobState.FAILED, JobState.CANCELLED}
+            ),
+            JobState.FAILED: frozenset({JobState.RETRY_PENDING}),
+            JobState.COMPLETED: frozenset(),
+            JobState.CANCELLED: frozenset(),
+        }
+        return content_transitions.get(state, frozenset())
     if task_type not in {"ingest", "artifact_repair"}:
         return ALLOWED_TRANSITIONS.get(state, frozenset())
     next_states = dict(pairwise(INGEST_PATH))

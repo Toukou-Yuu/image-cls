@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import logging
+import mimetypes
+import tempfile
 import threading
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Literal, cast
 from uuid import uuid4
 
@@ -12,22 +17,34 @@ from PySide6.QtCore import (
     QFileSystemWatcher,
     QObject,
     QTimer,
+    QUrl,
     Signal,
     Slot,
 )
 
 from image_index.application.config import AppConfig, WatchedRootConfig
+from image_index.application.dto import ImagePayload, SearchHit
 from image_index.application.ports import (
     ConfigRepository,
     DirectoryPicker,
+    FeatureRepository,
     JobRepository,
+    MultimodalEmbeddingProvider,
     SystemMetrics,
+    VisionProvider,
     WorkerGateway,
 )
-from image_index.application.services import IngestionService, JobService
+from image_index.application.services import (
+    ContentAnalysisService,
+    ExactImageSearchService,
+    IngestionService,
+    JobService,
+)
+from image_index.application.worker_protocol import PreprocessOptions
 from image_index.domain.jobs import JobSnapshot, JobState
 from image_index.domain.models import SystemStatus
 from image_index.infrastructure.config import ConfigLoadError
+from image_index.infrastructure.filesystem.preprocessing import preprocess_image
 from image_index.infrastructure.metrics import windows_reduced_motion
 from image_index.ui.models import GalleryListModel
 
@@ -92,6 +109,8 @@ class AppViewModel(QObject):
     catalogChanged = Signal()
     watchRootsChanged = Signal()
     ingestionStatusChanged = Signal()
+    searchChanged = Signal()
+    remoteActivityChanged = Signal()
 
     def __init__(
         self,
@@ -104,6 +123,11 @@ class AppViewModel(QObject):
         config_path: Path,
         font_diagnostic: str = "",
         ingestion_service: IngestionService | None = None,
+        content_analysis_service: ContentAnalysisService | None = None,
+        search_service: ExactImageSearchService | None = None,
+        feature_repository: FeatureRepository | None = None,
+        provider_factory: Callable[[AppConfig], tuple[VisionProvider, MultimodalEmbeddingProvider]]
+        | None = None,
         directory_picker: DirectoryPicker | None = None,
     ) -> None:
         super().__init__()
@@ -114,6 +138,10 @@ class AppViewModel(QObject):
         self._config_path = config_path
         self._font_diagnostic = font_diagnostic
         self._ingestion_service = ingestion_service
+        self._content_analysis_service = content_analysis_service
+        self._search_service = search_service
+        self._feature_repository = feature_repository
+        self._provider_factory = provider_factory
         self._directory_picker = directory_picker
         self._config = config_repository.current
         self._current_page = 0
@@ -138,6 +166,25 @@ class AppViewModel(QObject):
         self._catalog_records: list[dict[str, Any]] = []
         self._catalog_query = ""
         self._catalog_target_count = self._config.ui.catalog_page_size
+        self._search_records: list[dict[str, Any]] = []
+        self._search_model = GalleryListModel([])
+        self._search_status = "IDLE"
+        self._search_generation = 0
+        self._search_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="image-search")
+        self._search_future: Future[list[SearchHit]] | None = None
+        self._pending_search_image_id: str | None = None
+        self._remote_activity_cache: dict[str, Any] = {
+            "visible": False,
+            "taskName": "",
+            "isBatch": False,
+            "total": 0,
+            "completed": 0,
+            "active": 0,
+            "failed": 0,
+            "progress": 0.0,
+        }
+        self._external_activity_lock = threading.Lock()
+        self._external_activity: dict[str, Any] | None = None
         self._ingestion_status_cache: dict[str, Any] = {
             "roots": 0,
             "onlineRoots": 0,
@@ -256,7 +303,8 @@ class AppViewModel(QObject):
         self._selected = {
             "id": record["id"],
             "title": record["title"],
-            "summary": f"{record['group']}；强调场景与主题表达，不绑定具体人物。",
+            "summary": record.get("summary")
+            or f"{record['group']}；强调场景与主题表达，不绑定具体人物。",
             "imageUrl": record["imageUrl"],
             "tags": record.get("tags", [record["group"], "模拟数据"]),
             "similarity": record.get("similarity", 0.88),
@@ -270,6 +318,18 @@ class AppViewModel(QObject):
     @Property(QObject, constant=True)
     def galleryModel(self) -> QObject:
         return self._gallery_model
+
+    @Property(QObject, constant=True)
+    def searchModel(self) -> QObject:
+        return self._search_model
+
+    @Property(str, notify=searchChanged)
+    def searchStatus(self) -> str:
+        return self._search_status
+
+    @Property(bool, notify=searchChanged)
+    def searchActive(self) -> bool:
+        return self._search_status != "IDLE" or bool(self._search_records)
 
     @Property(list, notify=catalogChanged)
     def contentGroups(self) -> list[dict[str, Any]]:
@@ -367,6 +427,10 @@ class AppViewModel(QObject):
     @Property(bool, notify=configChanged)
     def remotePaused(self) -> bool:
         return self._config.providers.pause_all_remote
+
+    @Property(dict, notify=remoteActivityChanged)
+    def remoteActivity(self) -> dict[str, Any]:
+        return self._remote_activity_cache
 
     @Property(str, notify=configChanged)
     def visionBaseUrl(self) -> str:
@@ -466,7 +530,15 @@ class AppViewModel(QObject):
     @Slot(str)
     def retryJob(self, job_id: str) -> None:
         try:
-            self._job_service.retry(job_id)
+            job = self._job_repository.get(job_id)
+            if (
+                job is not None
+                and job.task_type == "content_analysis"
+                and self._content_analysis_service is not None
+            ):
+                self._content_analysis_service.retry(job_id)
+            else:
+                self._job_service.retry(job_id)
         except (KeyError, ValueError):
             self._set_toast("该任务当前不能重试")
         self._refresh_jobs()
@@ -557,6 +629,11 @@ class AppViewModel(QObject):
             root.id for root in updated.paths.watched_roots
         ]
         self._config = updated
+        if self._content_analysis_service is not None and self._provider_factory is not None:
+            vision, embedding = self._provider_factory(updated)
+            self._content_analysis_service.update_config(updated, vision, embedding)
+            if self._search_service is not None:
+                self._search_service.invalidate()
         if roots_changed:
             self._catalog_target_count = updated.ui.catalog_page_size
             self._catalog_records = []
@@ -643,6 +720,142 @@ class AppViewModel(QObject):
         self._catalog_query = normalized
         self._sync_catalog_model()
 
+    def _search_hits(self, hits: list[SearchHit]) -> list[dict[str, Any]]:
+        by_image = {str(record.get("imageId")): record for record in self._catalog_records}
+        results: list[dict[str, Any]] = []
+        for hit in hits:
+            source = by_image.get(hit.image_id)
+            if source is None:
+                continue
+            record = dict(source)
+            record["similarity"] = hit.similarity
+            record["subtitle"] = f"相似度 {hit.similarity:.4f}"
+            results.append(record)
+        return results
+
+    def _start_search(self, operation: Callable[[], list[SearchHit]]) -> None:
+        self._search_generation += 1
+        if self._search_future is not None:
+            self._search_future.cancel()
+        self._search_status = "SEARCHING"
+        self._search_records = []
+        self._search_model.replace_records([])
+        self._search_future = self._search_executor.submit(operation)
+        self.searchChanged.emit()
+
+    @Slot()
+    def searchBySelected(self) -> None:
+        if self._search_service is None or self._content_analysis_service is None:
+            self._set_toast("搜索服务不可用")
+            return
+        selected_id = str(self._selected.get("id", ""))
+        record = next(
+            (record for record in self._catalog_records if record["id"] == selected_id), None
+        )
+        if record is None:
+            self._set_toast("请先选择图库图片")
+            return
+        image_id = str(record["imageId"])
+        space_key = self._content_analysis_service.embedding_space_key
+        feature = (
+            self._feature_repository.get(image_id, "content_embedding", space_key)
+            if self._feature_repository is not None
+            else None
+        )
+        if feature is None:
+            self._pending_search_image_id = image_id
+            self._search_status = (
+                "PAUSED" if self._config.providers.pause_all_remote else "WAITING_FEATURE"
+            )
+            self.searchChanged.emit()
+            self._set_toast("等待当前图片生成内容向量")
+            return
+        search_service = self._search_service
+        self._start_search(lambda: search_service.search_image(image_id, space_key, top_k=50))
+
+    def _external_search(self, path: Path) -> list[SearchHit]:
+        if self._content_analysis_service is None or self._search_service is None:
+            return []
+        preprocessing = self._config.preprocessing
+        with tempfile.TemporaryDirectory(prefix="image-index-query-") as temp_name:
+            temp = Path(temp_name)
+            result = preprocess_image(
+                path,
+                PreprocessOptions(
+                    cache_dir=temp,
+                    cache_version=preprocessing.cache_version,
+                    thumbnail_edges=tuple(preprocessing.thumbnail_edges),
+                    max_edge=preprocessing.max_edge,
+                    jpeg_quality=preprocessing.jpeg_quality,
+                    max_pixels=preprocessing.max_pixels,
+                    allocation_limit_mb=preprocessing.allocation_limit_mb,
+                    animated_frame_limit=preprocessing.animated_frame_limit,
+                    long_image_slice_ratio=preprocessing.long_image_slice_ratio,
+                    long_image_max_slices=preprocessing.long_image_max_slices,
+                    long_image_slice_overlap=preprocessing.long_image_slice_overlap,
+                    quick_hash_sample_bytes=self._config.ingestion.quick_hash_sample_bytes,
+                    timeout_seconds=preprocessing.decode_timeout_seconds,
+                ),
+            )
+            special = [
+                artifact
+                for artifact in result.artifacts
+                if artifact.kind in {"animation_frame", "long_slice"}
+            ]
+            images = (
+                tuple(
+                    ImagePayload(
+                        (temp / artifact.relative_path).read_bytes(),
+                        mimetypes.guess_type(artifact.relative_path)[0] or "image/png",
+                        artifact.kind,
+                    )
+                    for artifact in special
+                )
+                if special
+                else (ImagePayload(path.read_bytes(), result.media_type),)
+            )
+            self._begin_external_activity(f"搜索 {path.name}", len(images))
+            try:
+                embedding = self._content_analysis_service.embed_images(
+                    images, self._update_external_activity
+                )
+            except Exception:
+                self._finish_external_activity(succeeded=False)
+                raise
+            self._finish_external_activity(succeeded=True)
+            return self._search_service.search(
+                embedding.vector,
+                self._content_analysis_service.embedding_space_key,
+                top_k=50,
+            )
+
+    @Slot(str)
+    def searchExternalFile(self, value: str) -> None:
+        path = Path(QUrl(value).toLocalFile() if value.startswith("file:") else value)
+        if not path.is_file():
+            self._set_toast("外部图片不存在")
+            return
+        self._start_search(lambda: self._external_search(path))
+
+    @Slot()
+    def cancelSearch(self) -> None:
+        self._search_generation += 1
+        if self._search_future is not None:
+            self._search_future.cancel()
+        self._search_future = None
+        self._pending_search_image_id = None
+        self._search_status = "CANCELLED"
+        self.searchChanged.emit()
+
+    @Slot()
+    def clearSearch(self) -> None:
+        self._search_future = None
+        self._pending_search_image_id = None
+        self._search_status = "IDLE"
+        self._search_records = []
+        self._search_model.replace_records([])
+        self.searchChanged.emit()
+
     @Slot(str)
     def setGalleryDensity(self, density: str) -> None:
         if density not in {"compact", "comfortable"}:
@@ -688,8 +901,121 @@ class AppViewModel(QObject):
         if self._worker.drain(self._handle_worker_event):
             self._refresh_jobs()
             changed = True
+        if self._content_analysis_service is not None and self._content_analysis_service.tick():
+            if self._search_service is not None:
+                self._search_service.invalidate()
+            self._refresh_jobs()
+            changed = True
+        if (
+            self._pending_search_image_id is not None
+            and self._content_analysis_service is not None
+            and self._feature_repository is not None
+            and self._search_service is not None
+        ):
+            image_id = self._pending_search_image_id
+            space_key = self._content_analysis_service.embedding_space_key
+            feature = self._feature_repository.get(image_id, "content_embedding", space_key)
+            if feature is not None:
+                self._pending_search_image_id = None
+                search_service = self._search_service
+                self._start_search(
+                    lambda: search_service.search_image(image_id, space_key, top_k=50)
+                )
+            elif self._config.providers.pause_all_remote and self._search_status != "PAUSED":
+                self._search_status = "PAUSED"
+                self.searchChanged.emit()
+        if self._search_future is not None and self._search_future.done():
+            future = self._search_future
+            self._search_future = None
+            try:
+                hits = future.result()
+            except Exception:
+                LOGGER.exception("Image search failed")
+                self._search_status = "ERROR"
+                self._set_toast("以图搜图失败；请检查 Provider 和特征状态")
+            else:
+                self._search_records = self._search_hits(hits)
+                self._search_model.replace_records(self._search_records)
+                self._search_status = "EMPTY" if not self._search_records else "READY"
+            self.searchChanged.emit()
         if changed and self._ingestion_service is not None:
             self._refresh_catalog()
+        self._refresh_remote_activity()
+
+    def _begin_external_activity(self, task_name: str, total: int) -> None:
+        with self._external_activity_lock:
+            self._external_activity = {
+                "taskName": task_name,
+                "total": max(total, 1),
+                "completed": 0,
+                "active": 1,
+                "failed": 0,
+                "finishedAt": None,
+            }
+
+    def _update_external_activity(self, completed: int, total: int) -> None:
+        with self._external_activity_lock:
+            if self._external_activity is None:
+                return
+            self._external_activity["total"] = max(total, 1)
+            self._external_activity["completed"] = min(completed, max(total, 1))
+
+    def _finish_external_activity(self, *, succeeded: bool) -> None:
+        with self._external_activity_lock:
+            if self._external_activity is None:
+                return
+            if succeeded:
+                self._external_activity["completed"] = self._external_activity["total"]
+            else:
+                self._external_activity["failed"] = 1
+            self._external_activity["active"] = 0
+            self._external_activity["finishedAt"] = perf_counter()
+
+    def _refresh_remote_activity(self) -> None:
+        service_activity = (
+            self._content_analysis_service.remote_activity()
+            if self._content_analysis_service is not None
+            else None
+        )
+        with self._external_activity_lock:
+            if (
+                self._external_activity is not None
+                and self._external_activity["finishedAt"] is not None
+                and perf_counter() - self._external_activity["finishedAt"] >= 1.2
+            ):
+                self._external_activity = None
+            external = (
+                dict(self._external_activity) if self._external_activity is not None else None
+            )
+
+        parts: list[dict[str, Any]] = []
+        if service_activity is not None and service_activity.visible:
+            parts.append(
+                {
+                    "taskName": service_activity.task_name,
+                    "total": service_activity.total_requests,
+                    "completed": service_activity.completed_requests,
+                    "active": service_activity.active_requests,
+                    "failed": service_activity.failed_requests,
+                }
+            )
+        if external is not None:
+            parts.append(external)
+        total = sum(int(part["total"]) for part in parts)
+        completed = sum(int(part["completed"]) for part in parts)
+        activity = {
+            "visible": bool(parts),
+            "taskName": (parts[0]["taskName"] if len(parts) == 1 else "处理远程请求"),
+            "isBatch": total > 1,
+            "total": total,
+            "completed": completed,
+            "active": sum(int(part["active"]) for part in parts),
+            "failed": sum(int(part["failed"]) for part in parts),
+            "progress": 0.0 if total == 0 else min(1.0, completed / total),
+        }
+        if activity != self._remote_activity_cache:
+            self._remote_activity_cache = activity
+            self.remoteActivityChanged.emit()
 
     def _handle_worker_event(self, event: object) -> None:
         if self._ingestion_service is not None and self._ingestion_service.handle_worker_event(
@@ -726,9 +1052,11 @@ class AppViewModel(QObject):
 
     @staticmethod
     def _job_map(job: JobSnapshot) -> dict[str, Any]:
+        label = "内容分析" if job.task_type == "content_analysis" else "DEMO"
         return {
             "id": str(job.id),
-            "title": f"DEMO // {str(job.id)[:8]}",
+            "title": f"{label} // {str(job.id)[:8]}",
+            "taskType": job.task_type,
             "state": job.state.value,
             "progress": round(job.progress * 100),
             "error": job.error_message or "状态流正常",
@@ -763,20 +1091,34 @@ class AppViewModel(QObject):
             self.ingestionStatusChanged.emit()
             return
         items = self._ingestion_service.catalog(limit=self._catalog_target_count)
-        self._catalog_records = [
-            {
-                "id": item.location_id,
-                "imageId": item.image_id,
-                "title": item.title,
-                "subtitle": "等待内容分析",
-                "imageUrl": item.thumbnail_url,
-                "group": "等待内容分析",
-                "similarity": 0.0,
-                "tags": [item.media_type, f"{item.width}x{item.height}"],
-                "absolutePath": item.absolute_path,
-            }
-            for item in items
-        ]
+        records: list[dict[str, Any]] = []
+        for item in items:
+            annotation = None
+            if self._feature_repository is not None and self._content_analysis_service is not None:
+                annotation = self._feature_repository.get(
+                    item.image_id,
+                    "content_annotation",
+                    self._content_analysis_service.annotation_space_key,
+                )
+            payload = annotation.payload if annotation is not None else None
+            themes = list(payload.get("themes", [])) if payload else []
+            scene = str(payload.get("scene", "")) if payload else ""
+            subjects = list(payload.get("subject_categories", [])) if payload else []
+            records.append(
+                {
+                    "id": item.location_id,
+                    "imageId": item.image_id,
+                    "title": item.title,
+                    "subtitle": scene or "等待内容分析",
+                    "imageUrl": item.thumbnail_url,
+                    "group": themes[0] if themes else "等待内容分析",
+                    "similarity": 0.0,
+                    "tags": themes + subjects + [item.media_type, f"{item.width}x{item.height}"],
+                    "summary": str(payload.get("description", "")) if payload else "",
+                    "absolutePath": item.absolute_path,
+                }
+            )
+        self._catalog_records = records
         self._sync_catalog_model()
         self.catalogChanged.emit()
         self.ingestionStatusChanged.emit()
@@ -787,7 +1129,15 @@ class AppViewModel(QObject):
             records = [
                 record
                 for record in records
-                if self._catalog_query in str(record["title"]).casefold()
+                if self._catalog_query
+                in " ".join(
+                    [
+                        str(record["title"]),
+                        str(record.get("subtitle", "")),
+                        str(record.get("summary", "")),
+                        *[str(tag) for tag in record.get("tags", [])],
+                    ]
+                ).casefold()
             ]
         self._gallery_model.sync_records(records)
 
@@ -797,4 +1147,7 @@ class AppViewModel(QObject):
         self._metrics_monitor.stop()
         if self._ingestion_service is not None:
             self._ingestion_service.shutdown()
+        if self._content_analysis_service is not None:
+            self._content_analysis_service.shutdown()
+        self._search_executor.shutdown(wait=False, cancel_futures=True)
         self._worker.shutdown()

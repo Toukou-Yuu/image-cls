@@ -151,6 +151,14 @@ class ProviderProfile(StrictModel):
     api_key: str = ""
     model: str = ""
     timeout_seconds: float = Field(default=30.0, gt=0.0, le=600.0)
+    max_concurrency: int = Field(default=1, ge=1, le=16)
+    requests_per_minute: int = Field(default=0, ge=0, le=100000)
+    retry_attempts: int = Field(default=3, ge=1, le=20)
+    circuit_breaker_threshold: int = Field(default=5, ge=1, le=100)
+    circuit_breaker_cooldown_seconds: float = Field(default=60.0, ge=1.0, le=3600.0)
+    input_policy: Literal["provider_copy", "original_static_aggregate_special"] = "provider_copy"
+    expected_dimension: int | None = Field(default=None, ge=1, le=65536)
+    normalization_tolerance: float = Field(default=0.02, gt=0.0, le=1.0)
     extra_headers: dict[str, str] = Field(default_factory=dict)
     endpoint_overrides: dict[str, str] = Field(default_factory=dict)
 
@@ -193,7 +201,7 @@ class PrivacySettings(StrictModel):
 
 
 class AppConfig(StrictModel):
-    schema_version: Literal[2] = 2
+    schema_version: Literal[3] = 3
     app: AppSettings
     paths: PathSettings
     ui: UiSettings

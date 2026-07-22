@@ -1,4 +1,4 @@
-schema_version: 2
+schema_version: 3
 
 app:
   locale: zh_CN
@@ -59,7 +59,7 @@ queue:
 providers:
   pause_all_remote: true
   vision:
-    active_profile: fake
+    active_profile: local_qwen
     profiles:
       fake:
         protocol: fake
@@ -69,8 +69,26 @@ providers:
         timeout_seconds: 30.0
         extra_headers: {}
         endpoint_overrides: {}
+      local_qwen:
+        protocol: openai_compatible
+        base_url: http://127.0.0.1:8080/v1
+        api_key: ""
+        model: A:/project/llm/models/gguf/Qwen_Qwen3.5-4B-Q8_0.gguf
+        timeout_seconds: 120.0
+        max_concurrency: 1
+        requests_per_minute: 30
+        retry_attempts: 3
+        circuit_breaker_threshold: 5
+        circuit_breaker_cooldown_seconds: 60.0
+        input_policy: provider_copy
+        expected_dimension:
+        normalization_tolerance: 0.02
+        extra_headers: {}
+        endpoint_overrides:
+          models: /models
+          chat_completions: /chat/completions
   embedding:
-    active_profile: fake
+    active_profile: local_qwen_vl
     profiles:
       fake:
         protocol: fake
@@ -80,6 +98,24 @@ providers:
         timeout_seconds: 30.0
         extra_headers: {}
         endpoint_overrides: {}
+      local_qwen_vl:
+        protocol: openai_compatible
+        base_url: http://127.0.0.1:8082/v1
+        api_key: EMPTY
+        model: qwen3-vl-embedding-2b-nvfp4
+        timeout_seconds: 60.0
+        max_concurrency: 1
+        requests_per_minute: 120
+        retry_attempts: 3
+        circuit_breaker_threshold: 5
+        circuit_breaker_cooldown_seconds: 60.0
+        input_policy: original_static_aggregate_special
+        expected_dimension: 2048
+        normalization_tolerance: 0.02
+        extra_headers: {}
+        endpoint_overrides:
+          models: /models
+          embeddings: /embeddings
 
 clustering:
   minimum_cluster_size: 8

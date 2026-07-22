@@ -1,4 +1,4 @@
-# IMAGE//INDEX 阶段 1A 架构
+# IMAGE//INDEX 阶段 1B 架构
 
 ## 运行时数据流
 
@@ -12,6 +12,9 @@ flowchart LR
     PORTS --> CFG["YAML adapter"]
     PORTS --> WATCH["Watchdog + reconciliation scan"]
     PORTS --> WK["Spawn Worker gateway"]
+    PORTS --> VP["Vision Provider"]
+    PORTS --> EP["Embedding Provider"]
+    APP --> SEARCH["NumPy exact cosine Top-K"]
     WK --> PREP["QImageReader preprocessor"]
     PREP -->|"typed result only"| WK
     DB -->|"signals through ViewModel"| QML
@@ -23,6 +26,12 @@ flowchart LR
 - 没有根目录时仍使用阶段 0 的确定性模拟数据；配置根目录后切换为真实 Catalog。
 - 原图访问端口只有读取和 `stat`，不存在移动、删除、重命名或写入能力。
 - Watcher 与 Worker 不访问数据库；扫描结果和预处理结果由主进程持久化。
+- Provider 调用在线程池中执行，完成结果由主进程按阶段写入 `model_runs` 与 `features`；
+  SQLite 仍保持单一写入责任边界。
+- 内容任务按 `ANNOTATING → EMBEDDING → INDEXING` 推进；重试只补齐当前特征空间中缺失
+  的阶段，不重复调用已成功的 Provider。
+- 特征空间键由模型、提示词/Schema、输入策略、预处理版本、维数与归一化策略生成；旧空间
+  在新空间构建完成前不会删除。
 - 缩略图和预处理副本写入版本化缓存，QML 只通过异步 Image Provider 读取缓存。
 - 有界 Worker 队列以显式 `ACCEPTED` / `BACKPRESSURE` 应答提交；只有接受后任务才进入
   `PREPROCESSING`，背压任务进入 `RETRY_PENDING` 并按 YAML 退避重试。

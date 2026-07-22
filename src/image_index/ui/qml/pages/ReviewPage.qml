@@ -77,7 +77,12 @@ Item {
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                 }
-                                PixelMeter { Layout.fillWidth: true; value: jobRow.modelData.progress / 100 }
+                                PixelMeter {
+                                    Layout.fillWidth: true
+                                    visible: jobRow.modelData.taskType !== "content_analysis"
+                                    value: jobRow.modelData.progress / 100
+                                    reducedMotion: appViewModel.reducedMotion
+                                }
                             }
                             Column {
                                 spacing: 5

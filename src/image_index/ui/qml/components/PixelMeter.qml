@@ -4,6 +4,8 @@ import QtQuick.Window
 Item {
     id: control
     property real value: 0
+    property bool reducedMotion: false
+    readonly property real clampedValue: Math.min(1, Math.max(0, value))
     implicitWidth: 100
     implicitHeight: 12
 
@@ -13,19 +15,32 @@ Item {
         border.color: PixelTheme.ink
         border.width: PixelTheme.hairline(Screen.devicePixelRatio)
     }
-    Row {
+    Item {
         x: 2
         y: 2
+        width: parent.width - 4
         height: parent.height - 4
-        spacing: 1
+
+        Rectangle {
+            id: fill
+            width: parent.width * control.clampedValue
+            height: parent.height
+            color: PixelTheme.ink
+
+            Behavior on width {
+                enabled: !control.reducedMotion
+                NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+            }
+        }
+
         Repeater {
-            model: 16
+            model: 15
             Rectangle {
                 required property int index
-                width: Math.max(1, (control.width - 19) / 16)
+                x: Math.round((index + 1) * parent.width / 16)
+                width: 1
                 height: parent.height
-                color: index / 16 < Math.min(1, Math.max(0, control.value))
-                    ? PixelTheme.ink : PixelTheme.paper
+                color: PixelTheme.paper
             }
         }
     }

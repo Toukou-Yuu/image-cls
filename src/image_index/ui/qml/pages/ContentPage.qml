@@ -46,6 +46,25 @@ Item {
                             }
                         }
                         PixelButton {
+                            objectName: "searchByImageButton"
+                            text: appViewModel.searchStatus === "SEARCHING" ? "取消搜索" : "以此图搜索"
+                            iconName: "search"
+                            implicitWidth: 112
+                            enabled: page.catalogMode
+                            onClicked: {
+                                if (appViewModel.searchStatus === "SEARCHING") appViewModel.cancelSearch()
+                                else appViewModel.searchBySelected()
+                            }
+                        }
+                        PixelButton {
+                            objectName: "clearImageSearchButton"
+                            visible: appViewModel.searchActive
+                            text: "返回图库"
+                            iconName: "close"
+                            implicitWidth: 92
+                            onClicked: appViewModel.clearSearch()
+                        }
+                        PixelButton {
                             text: "紧凑"
                             iconName: "list"
                             implicitWidth: 82
@@ -192,11 +211,19 @@ Item {
                             width: 16
                             height: 16
                         }
-                        PixelText { text: "等待内容分析"; tone: "inverse"; font.bold: true }
+                        PixelText {
+                            text: appViewModel.searchActive ? "以图搜图" : "内容特征"
+                            tone: "inverse"
+                            font.bold: true
+                        }
                         PixelText {
                             tone: "inverse"
                             mono: true
-                            text: catalogStatusHeader.width < 850
+                            text: appViewModel.searchActive
+                                ? "状态 " + appViewModel.searchStatus
+                                    + " / 结果 " + catalogGrid.count
+                                    + " / 可拖入外部图片查询"
+                                : catalogStatusHeader.width < 850
                                 ? "文件 " + appViewModel.ingestionStatus.discovered
                                     + " / 就绪 " + appViewModel.ingestionStatus.readyLocations
                                     + " / 排队 " + (appViewModel.ingestionStatus.retryPending
@@ -227,7 +254,8 @@ Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
-                    model: appViewModel.galleryModel
+                    model: appViewModel.searchActive
+                        ? appViewModel.searchModel : appViewModel.galleryModel
                     readonly property real desiredWidth: appViewModel.galleryDensity === "compact"
                         ? 154 : 208
                     readonly property int columns: Math.max(1, Math.floor(width / desiredWidth))
@@ -320,10 +348,47 @@ Item {
                     PixelText {
                         anchors.centerIn: parent
                         visible: catalogGrid.count === 0
-                        text: appViewModel.ingestionStatus.discovered > 0
+                        text: appViewModel.searchStatus === "SEARCHING"
+                            ? "正在生成查询向量并执行精确检索…"
+                            : appViewModel.searchStatus === "WAITING_FEATURE"
+                                ? "当前图片尚无向量，已进入内容分析队列…"
+                            : appViewModel.searchStatus === "PAUSED"
+                                ? "Provider 请求已暂停；恢复后将自动搜索"
+                            : appViewModel.searchStatus === "ERROR"
+                                ? "搜索失败；请检查 Provider 与特征版本"
+                            : appViewModel.searchStatus === "EMPTY"
+                                ? "当前特征空间没有可显示的相似图片"
+                            : appViewModel.ingestionStatus.discovered > 0
                             ? "图片正在进入预处理队列…"
                             : "监听目录中尚未发现支持的图片"
                         mono: true
+                    }
+
+                    DropArea {
+                        id: externalImageDrop
+                        objectName: "externalImageDropArea"
+                        anchors.fill: parent
+                        enabled: page.catalogMode && appViewModel.searchStatus !== "SEARCHING"
+                        onDropped: function(drop) {
+                            if (drop.hasUrls && drop.urls.length > 0) {
+                                appViewModel.searchExternalFile(drop.urls[0].toString())
+                                drop.acceptProposedAction()
+                            }
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: externalImageDrop.containsDrag
+                            color: PixelTheme.paper
+                            opacity: 0.92
+                            border.color: PixelTheme.ink
+                            border.width: 3 * page.px
+                            PixelText {
+                                anchors.centerIn: parent
+                                text: "释放图片开始临时以图搜图"
+                                font.bold: true
+                                mono: true
+                            }
+                        }
                     }
                 }
             }
